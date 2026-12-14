@@ -25,14 +25,31 @@ from src.wilaya_data import WILAYA_CENTROIDS
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 DECISION_COLOR = {
-    "approve": "#16A34A",
-    "review": "#D97706",
-    "block": "#DC2626",
+    "approve": "#34D399",
+    "review": "#FBBF24",
+    "block": "#F87171",
 }
 DECISION_MEANING = {
     "approve": "Payment goes through",
-    "review": "Sent to an analyst",
+    "review": "Sent to an analyst before it goes through",
     "block": "Payment stopped",
+}
+NAV = (
+    ("overview", "Overview", "nav_overview.svg", "Home.py"),
+    ("score", "Score a payment", "nav_score.svg", "pages/1_Score_a_payment.py"),
+    ("queue", "Analyst queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
+    ("log", "Decision log", "nav_log.svg", "pages/3_Decision_log.py"),
+    ("performance", "Model performance", "nav_performance.svg", "pages/4_Model_performance.py"),
+    ("burst", "Burst attack demo", "nav_burst.svg", "pages/5_Burst_attack.py"),
+    ("about", "About the data", "nav_about.svg", "pages/6_About_the_data.py"),
+)
+SCENARIO_LABELS = {
+    "burst": "Burst",
+    "account_takeover": "Account takeover",
+    "mule_merchant": "Mule merchant",
+    "tampered_qr": "Tampered QR",
+    "night_high_amount": "Night, high amount",
+    "social_engineering": "Social engineering",
 }
 _RECENT_COLUMNS = (
     "timestamp",
@@ -56,77 +73,190 @@ def inject_css() -> None:
     st.markdown(
         """
         <style>
-        .block-container { padding-top: 1.1rem; padding-bottom: 2rem; }
-        .brand { font-size: 1.35rem; font-weight: 700; color: #E2E8F0; line-height: 1.1; }
-        .brand-sub { color: #94A3B8; font-size: 0.78rem; margin-top: 2px; }
-        .pills { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-        .pill { background: #1E293B; color: #E2E8F0; border: 1px solid #334155;
-                border-radius: 999px; padding: 4px 10px; font-size: 0.75rem;
-                font-weight: 700; letter-spacing: 0.04em; }
-        .pill.synth { background: #3F2E12; color: #FCD34D; border-color: #92400E; }
-        .pill.offline { background: #134E4A; color: #5EEAD4; border-color: #14B8A6; }
-        .section-title { font-size: 1.15rem; font-weight: 700; color: #E2E8F0; margin: 0.2rem 0 0.6rem; }
-        .badge { border-radius: 12px; padding: 14px 18px; color: #ffffff; }
-        .badge-word { font-size: 1.8rem; font-weight: 800; letter-spacing: 0.04em; }
-        .badge-mean { font-size: 0.95rem; opacity: 0.95; margin-top: 2px; }
-        .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
-        .chip { background: #0F172A; color: #E2E8F0; border: 1px solid #14B8A6;
-                border-radius: 999px; padding: 6px 10px; font-size: 0.82rem; line-height: 1.35; }
-        .rule { background: #0F172A; border: 1px solid #334155; border-left: 4px solid #14B8A6;
-                border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
-        .rule-name { font-weight: 800; color: #E2E8F0; }
-        .rule-action { color: #5EEAD4; font-size: 0.75rem; font-weight: 700;
-                       letter-spacing: 0.04em; text-transform: uppercase; }
-        .rule-text { color: #CBD5E1; font-size: 0.86rem; margin-top: 2px; }
-        .split { background: #0F172A; border: 1px solid #334155; border-radius: 8px;
-                 padding: 10px 12px; }
-        .split span { display: block; color: #94A3B8; font-size: 0.75rem; }
-        .split strong { font-size: 1.15rem; text-transform: uppercase; }
-        .gauge-caption { color: #94A3B8; font-size: 0.78rem; margin-bottom: 6px; }
-        .track { position: relative; display: flex; height: 14px; border-radius: 999px;
-                 overflow: hidden; background: #0F172A; margin-bottom: 14px; }
-        .seg-ok { background: #16A34A; height: 100%; }
-        .seg-mid { background: #D97706; height: 100%; }
-        .seg-bad { background: #DC2626; height: 100%; }
-        .needle { position: absolute; top: -3px; width: 3px; height: 20px; background: #F8FAFC;
-                  border-radius: 2px; transform: translateX(-1px); }
-        .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
-        .fact { background: #0F172A; border-radius: 8px; padding: 8px 10px; }
-        .fact span { display: block; color: #94A3B8; font-size: 0.72rem; }
-        .fact strong { color: #E2E8F0; font-size: 0.95rem; }
-        .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-        .flow-step { background: #0F172A; border: 1px solid #334155; color: #E2E8F0;
-                     border-radius: 8px; padding: 8px 12px; font-weight: 700; font-size: 0.88rem; }
-        .flow-arrow { color: #14B8A6; font-weight: 800; }
-        .score-flag { border-radius: 10px; color: #ffffff; text-align: center; padding: 8px 10px; }
-        .score-flag .num { font-size: 1.35rem; font-weight: 800; }
-        .score-flag .word { font-size: 0.75rem; letter-spacing: 0.06em; font-weight: 700; }
-        .card-title { font-weight: 700; color: #E2E8F0; margin-bottom: 8px; }
+        [data-testid="stAppViewContainer"],
+        [data-testid="stSidebar"],
+        [data-testid="stHeader"] {
+          font-family: system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
+        }
+        [data-testid="stMain"] .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; }
+        [data-testid="stMain"] [data-testid="stHorizontalBlock"] { gap: 16px; }
+        [data-testid="stMain"] [data-testid="stVerticalBlock"] { gap: 16px; }
+        [data-testid="stSidebar"] { border-right: 1px solid #243049; }
+        [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 6px; }
+        .side-brand { font-size: 1.02rem; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
+        .side-sub { color: #64748B; font-size: 0.75rem; margin-top: 2px; }
+        .nav-badge { display: inline-block; background: #3F2E12; color: #FBBF24;
+                     border-radius: 999px; padding: 2px 8px; font-weight: 700; font-size: 0.75rem; }
+        .offline-card { margin-top: 22px; background: #111A2E; border: 1px solid #243049;
+                        border-radius: 12px; padding: 16px 16px; color: #94A3B8;
+                        font-size: 0.82rem; line-height: 1.5; }
+        .offline-card strong { display: block; color: #E2E8F0; margin-bottom: 4px; }
+        .page-title { font-size: 26px; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
+        .page-sub { color: #94A3B8; font-size: 0.92rem; margin-top: 4px; }
+        .pills { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
+        .pill { background: #111A2E; color: #E2E8F0; border: 1px solid #243049;
+                border-radius: 999px; padding: 5px 12px; font-size: 0.75rem; font-weight: 700; }
+        .pill.synth { background: #3F2E12; color: #FBBF24; border-color: #92400E; }
+        .pill.mono, .mono { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace; }
+        .card-title { font-size: 1.05rem; font-weight: 700; color: #E2E8F0; margin: 0 0 12px; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
+        .kpi { background: #111A2E; border: 1px solid #1E293B; border-radius: 14px; padding: 18px 16px; }
+        .kpi-label { color: #94A3B8; font-size: 0.78rem; }
+        .kpi-value { font-size: 1.65rem; font-weight: 700; line-height: 1.15; margin: 8px 0 6px; }
+        .kpi-sub { color: #64748B; font-size: 0.75rem; }
+        .scenario { background: #111A2E; border: 1px solid #1E293B; border-radius: 14px;
+                    padding: 20px 22px; margin-top: 16px; }
+        .bar-row { display: grid; grid-template-columns: 168px 1fr 78px; gap: 12px;
+                   align-items: center; margin: 12px 0; }
+        .bar-name { color: #E2E8F0; font-size: 0.88rem; }
+        .bar-track { background: #0B1220; border: 1px solid #243049; border-radius: 999px; height: 10px; }
+        .bar-fill { height: 100%; border-radius: 999px; background: #14B8A6; }
+        .bar-fill.weak { background: #FBBF24; }
+        .bar-count { color: #94A3B8; text-align: right; font-size: 0.8rem;
+                     font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace; }
+        .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+        .fact { background: #0B1220; border: 1px solid #243049; border-radius: 10px; padding: 10px 12px; }
+        .fact span { display: block; color: #64748B; font-size: 0.72rem; }
+        .fact strong { color: #E2E8F0; font-size: 0.98rem; }
+        .tone-strip { height: 4px; border-radius: 4px; margin-bottom: 14px; }
+        .decision-word { font-size: 1.85rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1; }
+        .decision-mean { color: #94A3B8; margin-top: 6px; font-size: 0.92rem; }
+        .fraud-score-label { color: #94A3B8; font-size: 0.78rem; }
+        .fraud-score-value { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+                             font-size: 1.55rem; color: #E2E8F0; font-weight: 700; }
+        .gauge-note { color: #64748B; font-size: 0.75rem; margin-top: 4px; }
+        .track { position: relative; display: flex; height: 12px; border-radius: 999px;
+                 overflow: hidden; background: #0B1220; border: 1px solid #243049; }
+        .seg-ok { background: #34D399; height: 100%; }
+        .seg-mid { background: #FBBF24; height: 100%; }
+        .seg-bad { background: #F87171; height: 100%; }
+        .needle { position: absolute; top: -3px; width: 3px; height: 18px; background: #F8FAFC;
+                  border-radius: 2px; }
+        .tick-row { position: relative; height: 32px; margin-top: 6px; color: #64748B; font-size: 0.72rem; }
+        .tick-row .end { position: absolute; top: 0; }
+        .tick-row .mark { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; color: #94A3B8; }
+        .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+        .chip { border-radius: 999px; padding: 5px 10px; font-size: 0.8rem; line-height: 1.35; }
+        .chip.amber { background: #3F2E12; color: #FBBF24; border: 1px solid #92400E; }
+        .chip.grey { background: #1E293B; color: #CBD5E1; border: 1px solid #243049; }
+        .why-line { color: #94A3B8; font-size: 0.86rem; line-height: 1.45; }
+        .why-line strong { color: #E2E8F0; }
+        .q-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+        .q-payer { color: #E2E8F0; font-weight: 700; }
+        .q-score { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
+                   color: #FBBF24; font-weight: 700; }
+        .q-meta { color: #94A3B8; font-size: 0.82rem; margin: 4px 0 8px; }
+        .prose { color: #94A3B8; line-height: 1.55; }
+        .prose strong { color: #E2E8F0; }
+        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] {
+          background: #0B1220; border: 1px solid #243049; border-radius: 12px;
+          padding: 4px; gap: 4px; width: 100%;
+        }
+        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] > * { flex: 1 1 0; }
+        [data-testid="stMain"] [data-testid="stRadio"] label:has(input:checked) {
+          background: #14B8A6; border-radius: 8px;
+        }
+        [data-testid="stMain"] [data-testid="stRadio"] label:has(input:checked) p { color: #0B1220; font-weight: 700; }
+        [data-testid="stMain"] button[data-testid="stBaseButton-primary"] {
+          min-height: 44px; background: #14B8A6; color: #0B1220; font-weight: 700; border: none;
+        }
+        [data-testid="stSidebar"] button { text-align: left; justify-content: flex-start; }
+        [data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
+          background: transparent; border: 1px solid transparent; color: #E2E8F0;
+        }
+        [data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
+          background: #134E4A; color: #5EEAD4; border: 1px solid #14B8A6; min-height: 0;
+        }
+        [data-testid="stMain"] [data-testid="column"]:has(.slot-fraud) button {
+          background: #3F1515; color: #FECACA; border: 1px solid #F87171;
+        }
+        [data-testid="stMain"] [data-testid="column"]:has(.slot-legit) button {
+          background: #064E3B; color: #A7F3D0; border: 1px solid #34D399;
+        }
+        [data-testid="stMain"] [data-testid="column"]:has(.slot-escalate) button {
+          background: #1E293B; color: #CBD5E1; border: 1px solid #243049;
+        }
+        [data-testid="stTextInput"] input,
+        [data-testid="stNumberInput"] input,
+        [data-testid="stDateInput"] input,
+        [data-baseweb="select"] > div {
+          background-color: #0B1220;
+          border-color: #1E293B;
+          color: #E2E8F0;
+        }
+        @media (max-width: 1100px) {
+          .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        }
+        @media (max-width: 800px) {
+          .kpi-grid, .profile-grid { grid-template-columns: 1fr; }
+          .bar-row { grid-template-columns: 1fr; }
+          .pills { justify-content: flex-start; }
+          [data-testid="stMain"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+          [data-testid="stMain"] [data-testid="column"] {
+            width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
+          }
+        }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def console_header() -> dict:
-    """One-line brand bar shared by every page. Returns the cached runtime."""
+def _sidebar(page_id: str) -> None:
+    from src.db import get_review_queue
+
+    open_reviews = len(get_review_queue())
+    with st.sidebar:
+        mark, name = st.columns([0.28, 0.72], vertical_alignment="center")
+        with mark:
+            st.image(str(icon_path("logo")), width=42)
+        with name:
+            st.markdown(
+                '<div class="side-brand">QR Fraud Console</div>'
+                '<div class="side-sub">Instant payments · DZD</div>',
+                unsafe_allow_html=True,
+            )
+        st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+        for key, label, icon_file, path in NAV:
+            icon_col, label_col, badge_col = st.columns([0.18, 0.62, 0.2], vertical_alignment="center")
+            with icon_col:
+                st.image(str(icon_path(icon_file[:-4])), width=20)
+            with label_col:
+                if st.button(
+                    label,
+                    key=f"nav_{key}",
+                    type="primary" if key == page_id else "secondary",
+                    width="stretch",
+                ):
+                    if key != page_id:
+                        st.switch_page(path)
+            with badge_col:
+                if key == "queue":
+                    st.markdown(f'<span class="nav-badge">{open_reviews}</span>', unsafe_allow_html=True)
+        st.markdown(
+            '<div class="offline-card"><strong>Running offline</strong>'
+            "All scoring local<br>0 network calls</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def shell(page_id: str, title: str, subtitle: str) -> dict:
+    """Sidebar, one-line page header, and the cached model runtime."""
     inject_css()
     bundle = runtime()
-    logo_col, title_col, pill_col = st.columns([0.5, 3.2, 4.2], vertical_alignment="center")
-    with logo_col:
-        st.image(str(icon_path("logo")), width=40)
+    _sidebar(page_id)
+    title_col, pill_col = st.columns([1.5, 1], vertical_alignment="center")
     with title_col:
         st.markdown(
-            '<div class="brand">QR Fraud Console</div>'
-            '<div class="brand-sub">Instant QR payment fraud detection</div>',
+            f'<div class="page-title">{escape(title)}</div>'
+            f'<div class="page-sub">{escape(subtitle)}</div>',
             unsafe_allow_html=True,
         )
     with pill_col:
         st.markdown(
             '<div class="pills">'
             '<span class="pill synth">SYNTHETIC DATA</span>'
-            f'<span class="pill">{escape(bundle["version"])}</span>'
-            '<span class="pill offline">OFFLINE</span>'
+            f'<span class="pill mono">model {escape(bundle["version"])}</span>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -134,70 +264,46 @@ def console_header() -> dict:
 
 
 def section_title(title: str) -> None:
-    st.markdown(f'<div class="section-title">{escape(title)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="card-title">{escape(title)}</div>', unsafe_allow_html=True)
 
 
-def reason_chips(reasons: list) -> None:
+def reason_chips(reasons: list, tone: str = "amber") -> None:
     if not reasons:
         st.caption("No plain-language reason for this payment.")
         return
     chips = "".join(
-        f'<span class="chip">{escape(str(text))}</span>' for text in reasons
+        f'<span class="chip {tone}">{escape(str(text))}</span>' for text in reasons
     )
     st.markdown(f'<div class="chips">{chips}</div>', unsafe_allow_html=True)
 
 
-def rule_cards(rules_fired: list) -> None:
-    if not rules_fired:
-        st.caption("No rule fired.")
-        return
-    blocks = []
-    for rule in rules_fired:
-        blocks.append(
-            '<div class="rule">'
-            f'<div class="rule-name">{escape(str(rule["name"]))}</div>'
-            f'<div class="rule-action">{escape(str(rule["severity"]))}</div>'
-            f'<div class="rule-text">{escape(str(rule["text"]))}</div>'
-            "</div>"
-        )
-    st.markdown("".join(blocks), unsafe_allow_html=True)
-
-
 def score_gauge(score: float, review_threshold: float, block_threshold: float) -> None:
-    """Full 0–1 scale, plus the top of the scale where the two cutoffs sit."""
+    """Zones on the 0.90–1.00 window. Cutoffs come from the saved thresholds."""
     score_c = min(1.0, max(0.0, float(score)))
     review_c = min(1.0, max(0.0, float(review_threshold)))
     block_c = min(1.0, max(review_c, float(block_threshold)))
-    review_pct = review_c * 100
-    block_pct = block_c * 100
-    st.markdown(
-        '<div class="gauge-caption">Full scale, 0 to 1. '
-        f"Review cutoff {review_c:.3f}. Block cutoff {block_c:.3f}.</div>"
-        '<div class="track">'
-        f'<div class="seg-ok" style="width:{review_pct:.2f}%"></div>'
-        f'<div class="seg-mid" style="width:{max(0.0, block_pct - review_pct):.2f}%"></div>'
-        f'<div class="seg-bad" style="width:{max(0.0, 100 - block_pct):.2f}%"></div>'
-        f'<div class="needle" style="left:{score_c * 100:.2f}%"></div>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
     window = 0.90
     span = 1.0 - window
 
     def _zoom(value: float) -> float:
         return min(100.0, max(0.0, (value - window) / span * 100))
 
-    note = "Score sits left of this window." if score_c < window else "Marker is this payment."
-    needle = "" if score_c < window else f'<div class="needle" style="left:{_zoom(score_c):.2f}%"></div>'
+    marker = 0.0 if score_c < window else _zoom(score_c)
+    note = "The score is below 0.90, so the marker sits on the left edge." if score_c < window else ""
     st.markdown(
-        '<div class="gauge-caption">Cutoff window, 0.90 to 1.00. '
-        f"{note}</div>"
         '<div class="track">'
         f'<div class="seg-ok" style="width:{_zoom(review_c):.2f}%"></div>'
         f'<div class="seg-mid" style="width:{max(0.0, _zoom(block_c) - _zoom(review_c)):.2f}%"></div>'
         f'<div class="seg-bad" style="width:{max(0.0, 100 - _zoom(block_c)):.2f}%"></div>'
-        f"{needle}"
-        "</div>",
+        f'<div class="needle" style="left:{marker:.2f}%"></div>'
+        "</div>"
+        '<div class="tick-row">'
+        '<span class="end" style="left:0">0.90</span>'
+        f'<span class="mark" style="left:{_zoom(review_c):.2f}%">review {review_c:.3f}</span>'
+        f'<span class="mark" style="left:{_zoom(block_c):.2f}%">block {block_c:.3f}</span>'
+        '<span class="end" style="right:0">1.00</span>'
+        "</div>"
+        + (f'<div class="gauge-note">{note}</div>' if note else ""),
         unsafe_allow_html=True,
     )
 
@@ -205,44 +311,55 @@ def score_gauge(score: float, review_threshold: float, block_threshold: float) -
 def show_decision(result: dict) -> None:
     decision = str(result["decision"])
     model_decision = str(result["model_decision"])
-    color = DECISION_COLOR.get(decision, "#334155")
+    color = DECISION_COLOR.get(decision, "#94A3B8")
     meaning = DECISION_MEANING.get(decision, "")
-    icon_col, text_col = st.columns([0.7, 6], vertical_alignment="center")
-    with icon_col:
-        st.image(str(icon_path(decision)), width=68)
-    with text_col:
+    rules = result["rules_fired"] or []
+    rule_names = ", ".join(str(rule["name"]) for rule in rules) if rules else "none"
+    with st.container(border=True):
         st.markdown(
-            f'<div class="badge" style="background:{color}">'
-            f'<div class="badge-word">{escape(decision.upper())}</div>'
-            f'<div class="badge-mean">{escape(meaning)}</div>'
-            "</div>",
+            f'<span class="tone-{escape(decision)}"></span>'
+            f'<div class="tone-strip" style="background:{color}"></div>',
             unsafe_allow_html=True,
         )
-    score_col, gauge_col = st.columns([1, 3])
-    with score_col:
-        st.metric("Score", f"{float(result['score']):.6f}")
-        st.caption(f"Scored in {float(result['latency_ms']):.0f} ms")
-    with gauge_col:
-        used = result["thresholds_used"]
-        score_gauge(result["score"], used["review_threshold"], used["block_threshold"])
-    left, right = st.columns(2)
-    with left:
-        st.markdown(
-            '<div class="split"><span>Model decision</span>'
-            f'<strong style="color:{DECISION_COLOR.get(model_decision, "#E2E8F0")}">'
-            f"{escape(model_decision)}</strong></div>",
-            unsafe_allow_html=True,
-        )
-    with right:
-        st.markdown(
-            '<div class="split"><span>Final decision</span>'
-            f'<strong style="color:{color}">{escape(decision)}</strong></div>',
-            unsafe_allow_html=True,
-        )
-    st.markdown('<div class="card-title" style="margin-top:12px">Reasons</div>', unsafe_allow_html=True)
-    reason_chips(result["reasons"])
-    st.markdown('<div class="card-title">Rules fired</div>', unsafe_allow_html=True)
-    rule_cards(result["rules_fired"])
+        left, middle, right = st.columns([1.15, 1.35, 1.2], vertical_alignment="center")
+        with left:
+            icon_col, word_col = st.columns([0.35, 0.65], vertical_alignment="center")
+            with icon_col:
+                st.image(str(icon_path(decision)), width=56)
+            with word_col:
+                st.markdown(
+                    f'<div class="decision-word" style="color:{color}">{escape(decision.upper())}</div>'
+                    f'<div class="decision-mean">{escape(meaning)}</div>',
+                    unsafe_allow_html=True,
+                )
+        with middle:
+            st.markdown(
+                '<div class="fraud-score-label">Fraud score</div>'
+                f'<div class="fraud-score-value">{float(result["score"]):.6f}</div>',
+                unsafe_allow_html=True,
+            )
+            used = result["thresholds_used"]
+            score_gauge(result["score"], used["review_threshold"], used["block_threshold"])
+        with right:
+            st.markdown('<div class="fraud-score-label">Why</div>', unsafe_allow_html=True)
+            reason_chips(result["reasons"], tone="amber")
+            st.markdown(
+                '<div class="why-line">'
+                f'<strong>Rules fired:</strong> {escape(rule_names)}'
+                f' · <strong>Model:</strong> {escape(model_decision)}'
+                f' · <strong>Final:</strong> {escape(decision)}'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+
+@st.cache_resource
+def evaluation() -> dict:
+    """Saved test reports. Read only; nothing is rescored."""
+    current = json.loads((config.PROJECT_ROOT / "models" / "test_metrics_v2.json").read_text(encoding="utf-8"))
+    previous = json.loads((config.PROJECT_ROOT / "models" / "test_metrics_v1.json").read_text(encoding="utf-8"))
+    current["v1_pr_auc"] = float(previous["model_alone"]["pr_auc"])
+    return current
 
 
 def payer_snapshot(bundle: dict, payer_id: str, before: pd.Timestamp) -> dict:

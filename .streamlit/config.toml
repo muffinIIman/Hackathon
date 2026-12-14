@@ -4,10 +4,28 @@ gatherUsageStats = false
 [server]
 headless = true
 
+[client]
+showSidebarNavigation = false
+showErrorLinks = "false"
+toolbarMode = "viewer"
+
 [theme]
 base = "dark"
 primaryColor = "#14B8A6"
-backgroundColor = "#0F172A"
-secondaryBackgroundColor = "#1E293B"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#111A2E"
 textColor = "#E2E8F0"
-font = "sans serif"
+borderColor = "#1E293B"
+baseRadius = "0.75rem"
+font = "sans-serif"
+codeFont = "monospace"
+dataframeBorderColor = "#243049"
+dataframeHeaderBackgroundColor = "#111A2E"
+dataframeHeaderTextColor = "#64748B"
+
+[theme.sidebar]
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#111A2E"
+textColor = "#E2E8F0"
+borderColor = "#243049"
+primaryColor = "#14B8A6"

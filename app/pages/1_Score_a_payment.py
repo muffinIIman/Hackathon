@@ -25,12 +25,12 @@ st.set_page_config(
 from app.common import (
     choose_coordinates,
     choose_device,
-    console_header,
     history_before,
     merchant_fields,
     payer_home,
     payer_snapshot,
     section_title,
+    shell,
     show_decision,
 )
 from src.db import log_decision
@@ -39,34 +39,34 @@ from src.scoring import score_payment
 
 def _profile_card(bundle: dict, payer_id: str, before: pd.Timestamp, fallback_home: str | None) -> None:
     with st.container(border=True):
-        section_title("Payer profile")
+        title = "Payer profile" if not payer_id else f"Payer profile · {payer_id}"
+        section_title(title)
         if not payer_id:
             st.caption("Choose a payer to load their profile.")
             return
         snap = payer_snapshot(bundle, payer_id, before)
         home = escape(str(snap["home"] or fallback_home or "—"))
-        median = "—" if snap["median_amount"] is None else f"{snap['median_amount']:,.0f} DZD"
+        median = "—" if snap["median_amount"] is None else f"{snap['median_amount']:,.0f}"
         usual = escape(str(snap["usual_device"] or "—"))
         st.markdown(
             '<div class="profile-grid">'
             f'<div class="fact"><span>Home wilaya</span><strong>{home}</strong></div>'
-            f'<div class="fact"><span>Usual amount</span><strong>{escape(median)}</strong></div>'
+            f'<div class="fact"><span>Usual amount DZD</span><strong>{escape(median)}</strong></div>'
             f'<div class="fact"><span>Usual phone</span><strong>{usual}</strong></div>'
             f'<div class="fact"><span>Past payments</span><strong>{snap["n_payments"]:,}</strong></div>'
-            f'<div class="fact"><span>Shops used</span><strong>{snap["n_shops"]:,}</strong></div>'
             "</div>",
             unsafe_allow_html=True,
         )
-        st.caption("Last 10 payments before the chosen time.")
         if snap["recent"].empty:
             st.caption("No earlier payment for this payer.")
         else:
             st.dataframe(
                 snap["recent"],
                 hide_index=True,
+                width="stretch",
                 column_config={
                     "date": "Date",
-                    "amount": st.column_config.NumberColumn("Amount (DZD)", format="%.0f"),
+                    "amount": st.column_config.NumberColumn("Amount", format="%.0f"),
                     "merchant": "Merchant",
                     "category": "Category",
                 },
@@ -74,14 +74,18 @@ def _profile_card(bundle: dict, payer_id: str, before: pd.Timestamp, fallback_ho
 
 
 def render() -> None:
-    bundle = console_header()
-    section_title("Score a payment")
+    bundle = shell(
+        "score",
+        "Score a payment",
+        "One payment, scored from this payer's own history",
+    )
     default_when = bundle["last_ts"].to_pydatetime() + timedelta(minutes=1)
     left, right = st.columns([1.05, 1])
     with left:
         with st.container(border=True):
+            section_title("Score a payment")
             amount_col, payer_col = st.columns(2)
-            amount = amount_col.number_input("Amount (DZD)", min_value=0.0, value=500.0, step=50.0)
+            amount = amount_col.number_input("Amount DZD", min_value=0.0, value=500.0, step=50.0)
             payer_choice = payer_col.selectbox(
                 "Payer",
                 ["Type a payer id", *bundle["payers"]],
@@ -94,15 +98,17 @@ def render() -> None:
                 typed_home = st.selectbox("Home wilaya for a new payer", bundle["wilayas"])
             merchant_col, when_col = st.columns(2)
             merchant_id = merchant_col.selectbox("Merchant", bundle["merchants"])
-            when = when_col.datetime_input("Timestamp", value=default_when)
-            device_choice = st.radio("Device", ["usual", "new", "missing"], horizontal=True)
+            when = when_col.datetime_input("Date and time", value=default_when)
+            device_choice = st.radio("Device", ["Usual", "New", "Missing"], horizontal=True)
             location_choice = st.radio(
                 "Location",
-                ["home wilaya", "other wilaya", "missing"],
+                ["Home", "Other wilaya", "Missing"],
                 horizontal=True,
             )
-            submitted = st.button("Score payment", type="primary")
+            submitted = st.button("Score payment", type="primary", width="stretch")
 
+    device_key = {"Usual": "usual", "New": "new", "Missing": "missing"}[device_choice]
+    location_key = {"Home": "home wilaya", "Other wilaya": "other wilaya", "Missing": "missing"}[location_choice]
     if payer_choice == "Type a payer id":
         payer_id = typed_payer.strip()
         home = typed_home
@@ -131,27 +137,18 @@ def render() -> None:
                 "merchant_wilaya": merchant_wilaya,
                 "merchant_registration_date": registered,
             }
-            device = choose_device(bundle, payer_id, device_choice)
+            device = choose_device(bundle, payer_id, device_key)
             if device is not None:
                 payment["device_id"] = device
-            coords = choose_coordinates(home, location_choice)
+            coords = choose_coordinates(home, location_key)
             if coords is not None:
                 payment["tx_latitude"], payment["tx_longitude"] = coords
             history = history_before(bundle, payer_id, merchant_id, stamp)
             result = score_payment(payment, history)
             log_decision(result, payment)
             st.session_state["last_score"] = result
-            st.session_state["last_score_note"] = (
-                f"{amount:,.0f} DZD · {payer_id} · {merchant_id} · "
-                f"{len(history):,} earlier payments · {result['transaction_id']}"
-            )
 
-    if "last_score" not in st.session_state:
-        return
-    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
-    with st.container(border=True):
-        section_title("Result")
-        st.caption(st.session_state.get("last_score_note", ""))
+    if "last_score" in st.session_state:
         show_decision(st.session_state["last_score"])
 
 

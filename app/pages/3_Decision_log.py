@@ -19,89 +19,115 @@ st.set_page_config(
     layout="wide",
 )
 
-from app.common import console_header, section_title
+from app.common import section_title, shell
 from src.db import list_log_rows
 
 _RULES = ("BURST", "ATO", "YOUNG_MERCHANT_SPIKE", "HARD_BLOCK")
 _DECISION_STYLE = {
-    "approve": "background-color: #14532D; color: #86EFAC; font-weight: 700",
-    "review": "background-color: #78350F; color: #FCD34D; font-weight: 700",
-    "block": "background-color: #7F1D1D; color: #FCA5A5; font-weight: 700",
+    "approve": "color: #34D399; font-weight: 700",
+    "review": "color: #FBBF24; font-weight: 700",
+    "block": "color: #F87171; font-weight: 700",
 }
+_SCORE_STYLE = 'font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace'
+_MUTED = "color: #64748B"
 
 
 def _rule_names(rules_fired: list) -> str:
     return ", ".join(rule["name"] for rule in rules_fired)
 
 
+def _analyst_label(row: dict) -> str:
+    analyst = (row["analyst"] or "").strip()
+    if analyst:
+        return analyst
+    if row["decision"] == "review" and not row["disposition"]:
+        return "Pending"
+    return "—"
+
+
 def _paint_decision(value: str) -> str:
     return _DECISION_STYLE.get(value, "")
 
 
+def _paint_score(_: object) -> str:
+    return _SCORE_STYLE
+
+
+def _paint_analyst(value: str) -> str:
+    if value in {"Pending", "—"}:
+        return _MUTED
+    return ""
+
+
 def render() -> None:
-    console_header()
-    section_title("Decision log")
+    shell("log", "Decision log", "Every scored payment in the local log")
     rows = list_log_rows()
     frame = pd.DataFrame(
         [
             {
-                "scored_at": row["scored_at"],
                 "date": str(row["scored_at"])[:10],
-                "transaction_id": row["transaction_id"],
-                "payer_id": row["payer_id"],
-                "merchant_id": row["merchant_id"],
-                "amount_dzd": row["amount_dzd"],
-                "decision": row["decision"],
-                "score": row["score"],
-                "model_decision": row["model_decision"],
+                "Time": str(row["scored_at"]).replace("T", " ")[:16],
+                "Payer": row["payer_id"],
+                "Amount": row["amount_dzd"],
+                "Score": row["score"],
+                "Decision": row["decision"],
+                "Analyst": _analyst_label(row),
                 "rules_fired": _rule_names(row["rules_fired"]),
                 "disposition": row["disposition"] or "",
-                "analyst": row["analyst"] or "",
-                "is_simulated": int(row["is_simulated"] or 0),
-                "note": row["note"] or "",
             }
             for row in rows
         ]
     )
-    if frame.empty:
-        st.info("The decision log is empty. Score a payment or run the seed.")
-        return
+    with st.container(border=True):
+        header = st.empty()
+        if frame.empty:
+            with header.container():
+                section_title("Decision log")
+            st.info("The decision log is empty. Score a payment or run the seed.")
+            return
 
-    filters = st.columns([1, 1.2, 1.3, 1.2, 0.8, 1])
-    decision = filters[0].selectbox("Decision", ["All", "approve", "review", "block"])
-    payer = filters[1].text_input("Payer")
-    rule = filters[2].selectbox("Rule fired", ["All", *_RULES])
-    disposition = filters[3].selectbox(
-        "Disposition",
-        ["All", "none", "confirmed_fraud", "legitimate", "escalated"],
-    )
-    only_day = filters[4].checkbox("One day")
-    day = filters[5].date_input("Date")
+        filters = st.columns(5)
+        decision = filters[0].selectbox("Decision", ["All", "approve", "review", "block"])
+        date_choice = filters[1].selectbox("Date", ["All", *sorted(frame["date"].unique())])
+        payer = filters[2].text_input("Payer")
+        rule = filters[3].selectbox("Rule fired", ["All", *_RULES])
+        disposition = filters[4].selectbox(
+            "Disposition",
+            ["All", "none", "confirmed_fraud", "legitimate", "escalated"],
+        )
 
-    view = frame
-    if decision != "All":
-        view = view.loc[view["decision"] == decision]
-    if payer.strip():
-        view = view.loc[view["payer_id"].str.contains(payer.strip(), regex=False)]
-    if rule != "All":
-        view = view.loc[view["rules_fired"].str.contains(rule, regex=False)]
-    if disposition == "none":
-        view = view.loc[view["disposition"] == ""]
-    elif disposition != "All":
-        view = view.loc[view["disposition"] == disposition]
-    if only_day:
-        view = view.loc[view["date"] == day.isoformat()]
+        view = frame
+        if decision != "All":
+            view = view.loc[view["Decision"] == decision]
+        if date_choice != "All":
+            view = view.loc[view["date"] == date_choice]
+        if payer.strip():
+            view = view.loc[view["Payer"].str.contains(payer.strip(), regex=False)]
+        if rule != "All":
+            view = view.loc[view["rules_fired"].str.contains(rule, regex=False)]
+        if disposition == "none":
+            view = view.loc[view["disposition"] == ""]
+        elif disposition != "All":
+            view = view.loc[view["disposition"] == disposition]
 
-    st.caption(f"{len(view):,} payments")
-    pd.set_option("styler.render.max_elements", max(int(view.size), 1))
-    styled = view.style.map(_paint_decision, subset=["decision"])
-    st.dataframe(styled, hide_index=True, height=560)
-    st.download_button(
-        "Download CSV",
-        data=view.to_csv(index=False).encode("utf-8"),
-        file_name="decisions.csv",
-        mime="text/csv",
-    )
+        shown = view.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Analyst"]]
+        with header.container():
+            title_col, download_col = st.columns([3, 1], vertical_alignment="center")
+            with title_col:
+                section_title(f"Decision log · {len(shown):,}")
+            with download_col:
+                st.download_button(
+                    "Download CSV",
+                    data=shown.to_csv(index=False).encode("utf-8"),
+                    file_name="decisions.csv",
+                    mime="text/csv",
+                    width="stretch",
+                )
+        pd.set_option("styler.render.max_elements", max(int(shown.size), 1))
+        styled = shown.style.map(_paint_decision, subset=["Decision"]).map(
+            _paint_score, subset=["Score"]
+        ).map(_paint_analyst, subset=["Analyst"])
+        st.dataframe(styled, hide_index=True, height=560, width="stretch")
 
 
 render()

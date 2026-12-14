@@ -1,4 +1,4 @@
-"""Instant QR Payment Fraud Detection — offline Streamlit entrypoint."""
+"""Overview of the saved test evaluation."""
 from __future__ import annotations
 
 import sys
@@ -8,101 +8,81 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import plotly.graph_objects as go
 import streamlit as st
 
-from app.common import console_header, icon_path, section_title
-from src.db import get_metrics
+from app.common import SCENARIO_LABELS, evaluation, icon_path
 
 st.set_page_config(
-    page_title="QR Fraud Console",
+    page_title="Overview",
     page_icon=icon_path("logo"),
     layout="wide",
 )
 
-_FLOW = ("Payment", "Features", "Model + Rules", "Decision", "Analyst")
+from app.common import shell
 
 
-def _decision_chart(counts: dict) -> None:
-    labels = ["Approve", "Review", "Block"]
-    keys = ["approve", "review", "block"]
-    values = [int(counts[key]) for key in keys]
-    colors = ["#16A34A", "#D97706", "#DC2626"]
-    figure = go.Figure(
-        go.Bar(
-            x=labels,
-            y=values,
-            marker_color=colors,
-            text=[f"{value:,}" for value in values],
-            textposition="outside",
-            cliponaxis=False,
+def _kpis(report: dict) -> str:
+    model = report["model_alone"]
+    decisions = model["decisions"]
+    fraud_total = int(report["test_period"]["fraud_count"])
+    legit_total = int(report["test_period"]["legit_count"])
+    caught = int(decisions["review"]["fraud"]) + int(decisions["block"]["fraud"])
+    caught_pct = 100.0 * caught / fraud_total
+    false_n = int(model["legit_wrongly_flagged"])
+    false_pct = 100.0 * false_n / legit_total
+    cards = [
+        ("Approved", f"{int(decisions['approve']['payments']):,}", "#34D399", f"{int(decisions['approve']['fraud']):,} missed fraud"),
+        ("Sent to review", f"{int(decisions['review']['payments']):,}", "#FBBF24", f"{int(decisions['review']['fraud']):,} fraud · {int(decisions['review']['legit']):,} legit"),
+        ("Blocked", f"{int(decisions['block']['payments']):,}", "#F87171", f"{100 * model['block_precision']:.1f}% block precision"),
+        ("Fraud caught", f"{caught_pct:.1f}%", "#5EEAD4", f"{caught:,} of {fraud_total:,}"),
+        ("False alarms", f"{false_pct:.3f}%", "#FBBF24", f"{false_n:,} of {legit_total:,} legit"),
+        ("PR-AUC", f"{model['pr_auc']:.3f}", "#E2E8F0", f"v1 was {report['v1_pr_auc']:.3f}"),
+    ]
+    parts = []
+    for label, value, color, sub in cards:
+        parts.append(
+            '<div class="kpi">'
+            f'<div class="kpi-label">{label}</div>'
+            f'<div class="kpi-value" style="color:{color}">{value}</div>'
+            f'<div class="kpi-sub">{sub}</div>'
+            "</div>"
         )
-    )
-    figure.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font={"color": "#E2E8F0"},
-        margin={"l": 8, "r": 8, "t": 28, "b": 8},
-        height=280,
-        bargap=0.4,
-        yaxis={"gridcolor": "#334155", "title": ""},
-        xaxis={"title": ""},
-        showlegend=False,
-    )
-    st.plotly_chart(
-        figure,
-        width="stretch",
-        config={"displayModeBar": False, "staticPlot": True},
-    )
+    return f'<div class="kpi-grid">{"".join(parts)}</div>'
 
 
-def _how_it_works() -> None:
-    pieces = []
-    for index, step in enumerate(_FLOW):
-        if index:
-            pieces.append('<span class="flow-arrow">→</span>')
-        pieces.append(f'<span class="flow-step">{step}</span>')
-    st.markdown(f'<div class="flow">{"".join(pieces)}</div>', unsafe_allow_html=True)
+def _scenarios(report: dict) -> str:
+    rows = report["model_alone"]["per_scenario_recall"]
+    weakest = min(rows, key=lambda row: row["recall"])["scenario"]
+    lines = []
+    for row in rows:
+        name = SCENARIO_LABELS.get(row["scenario"], row["scenario"])
+        width = max(0.0, min(100.0, 100.0 * float(row["recall"])))
+        tone = "weak" if row["scenario"] == weakest else ""
+        lines.append(
+            '<div class="bar-row">'
+            f'<div class="bar-name">{name}</div>'
+            f'<div class="bar-track"><div class="bar-fill {tone}" style="width:{width:.1f}%"></div></div>'
+            f'<div class="bar-count">{int(row["caught"])}/{int(row["fraud"])}</div>'
+            "</div>"
+        )
+    return (
+        '<div class="scenario"><div class="card-title">Fraud caught by scenario</div>'
+        + "".join(lines)
+        + "</div>"
+    )
 
 
 def render_home() -> None:
-    console_header()
-    section_title("Operations")
-    metrics = get_metrics()
-    counts = metrics["by_decision"]
-    tiles = [
-        ("Payments scored", metrics["n_decisions"], "logo"),
-        ("Approved", counts["approve"], "approve"),
-        ("In review", counts["review"], "review"),
-        ("Blocked", counts["block"], "block"),
-        ("False alarms", metrics["legit_wrongly_flagged"], "alarm"),
-        ("Missed fraud", metrics["fraud_missed_known_label"], "miss"),
-        ("Confirmed by analyst", metrics["confirmed_fraud_disposition_human"], "analyst"),
-    ]
-    columns = st.columns(len(tiles))
-    for column, (label, value, icon_name) in zip(columns, tiles):
-        with column:
-            with st.container(border=True):
-                st.image(str(icon_path(icon_name)), width=28)
-                st.metric(label, f"{value:,}")
-    st.caption(
-        "Confirmed by analyst counts human reviews only. "
-        f"Simulated confirmations stay separate: "
-        f"{metrics['confirmed_fraud_disposition_simulated']:,}."
+    report = evaluation()
+    rows = int(report["test_period"]["rows"])
+    shell(
+        "overview",
+        "Overview",
+        f"Test period · days 76–90 · {rows:,} payments scored",
     )
-    chart_col, flow_col = st.columns([1.15, 1])
-    with chart_col:
-        with st.container(border=True):
-            section_title("Decisions")
-            _decision_chart(counts)
-    with flow_col:
-        with st.container(border=True):
-            section_title("How it works")
-            _how_it_works()
-            st.caption(
-                "Each payment is scored from its own past. "
-                "The final decision is the stricter of the model and the rules."
-            )
+    st.markdown(_kpis(report), unsafe_allow_html=True)
+    st.caption("Model alone on the held-out test period. The decision log is the local sample an analyst works from.")
+    st.markdown(_scenarios(report), unsafe_allow_html=True)
 
 
 render_home()

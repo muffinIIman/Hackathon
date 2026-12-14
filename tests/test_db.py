@@ -86,6 +86,10 @@ def test_metrics_keep_flagged_separate_from_confirmed(tmp_path: Path) -> None:
     assert metrics["known_label_fraud"] == 2
     assert metrics["flagged_review_or_block"] != metrics["confirmed_fraud_from_dispositions"]
     assert metrics["legit_wrongly_flagged"] == 1
+    assert metrics["flagged_confirmed_by_known_label"] == 1
+    assert metrics["fraud_missed_known_label"] == 1
+    assert metrics["confirmed_fraud_disposition_human"] == 1
+    assert metrics["confirmed_fraud_disposition_simulated"] == 0
     assert metrics["dispositions_human"]["confirmed_fraud"] == 1
     assert metrics["dispositions_simulated"]["legitimate"] == 1
     assert metrics["dispositions_simulated"]["confirmed_fraud"] == 0

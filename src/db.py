@@ -317,6 +317,8 @@ def get_metrics(path: Path | None = None) -> dict[str, Any]:
     known_label_legit = 0
     labelled = 0
     legit_wrongly_flagged = 0
+    flagged_confirmed_by_known_label = 0
+    fraud_missed_known_label = 0
     for row in decisions:
         decision = row["decision"]
         by_decision[decision] = by_decision.get(decision, 0) + 1
@@ -327,6 +329,10 @@ def get_metrics(path: Path | None = None) -> dict[str, Any]:
         labelled += 1
         if label == 1:
             known_label_fraud += 1
+            if decision in ("review", "block"):
+                flagged_confirmed_by_known_label += 1
+            elif decision == "approve":
+                fraud_missed_known_label += 1
         else:
             known_label_legit += 1
             if decision in ("review", "block"):
@@ -346,6 +352,10 @@ def get_metrics(path: Path | None = None) -> dict[str, Any]:
         "confirmed_fraud_from_dispositions": (
             simulated["confirmed_fraud"] + human["confirmed_fraud"]
         ),
+        "confirmed_fraud_disposition_human": human["confirmed_fraud"],
+        "confirmed_fraud_disposition_simulated": simulated["confirmed_fraud"],
+        "flagged_confirmed_by_known_label": flagged_confirmed_by_known_label,
+        "fraud_missed_known_label": fraud_missed_known_label,
         "known_label_fraud": known_label_fraud,
         "legit_wrongly_flagged": legit_wrongly_flagged,
         "legit_wrongly_flagged_rate": (
@@ -355,6 +365,37 @@ def get_metrics(path: Path | None = None) -> dict[str, Any]:
         "dispositions_simulated": simulated,
         "dispositions_human": human,
     }
+
+
+def list_log_rows(path: Path | None = None) -> list[dict[str, Any]]:
+    """Decisions with their latest disposition, for the analyst log."""
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                d.transaction_id, d.scored_at, d.payer_id, d.merchant_id,
+                d.amount_dzd, d.decision, d.score, d.model_decision,
+                d.rules_fired_json, d.reasons_json,
+                p.disposition, p.analyst, p.note, p.is_simulated, p.decided_at
+            FROM decisions AS d
+            LEFT JOIN dispositions AS p
+              ON p.id = (
+                  SELECT id FROM dispositions
+                  WHERE decision_id = d.id
+                  ORDER BY id DESC
+                  LIMIT 1
+              )
+            ORDER BY d.scored_at ASC, d.id ASC
+            """
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        item["rules_fired"] = _loads(item.pop("rules_fired_json"))
+        item["reasons"] = _loads(item.pop("reasons_json"))
+        out.append(item)
+    return out
 
 
 def table_schemas(path: Path | None = None) -> dict[str, list[dict[str, Any]]]:

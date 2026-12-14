@@ -1,0 +1,190 @@
+"""Shared pieces for the offline Streamlit app.
+
+Model, thresholds, rules, and the raw payment history are loaded once.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import pandas as pd
+import streamlit as st
+
+from src import config
+from src.model_io import load_model
+from src.rules import load_rule_severities
+from src.scoring import _day_index, _load_artifacts
+from src.wilaya_data import WILAYA_CENTROIDS
+
+ASSETS = Path(__file__).resolve().parent / "assets"
+DECISION_COLOR = {
+    "approve": "#1b7f4e",
+    "review": "#e07b00",
+    "block": "#c0392b",
+}
+_RECENT_COLUMNS = (
+    "timestamp",
+    "transaction_id",
+    "amount_dzd",
+    "merchant_id",
+    "merchant_category",
+    "device_id",
+)
+
+
+def icon_path(name: str) -> Path:
+    """Local SVG. The name is the file stem in app/assets/."""
+    path = ASSETS / f"{name}.svg"
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing local icon {path.name}")
+    return path
+
+
+def page_header(title: str, icon_name: str) -> None:
+    icon_col, title_col = st.columns([1, 12])
+    with icon_col:
+        st.image(str(icon_path(icon_name)), width=48)
+    with title_col:
+        st.header(title)
+
+
+def synthetic_banner() -> None:
+    st.markdown(
+        '<div style="background:#fff3cd;color:#6b5200;padding:12px 16px;'
+        'border-radius:8px;font-weight:700;margin-bottom:12px;">'
+        "SYNTHETIC DATA — these payments are generated, not real customers."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def decision_badge(decision: str) -> None:
+    color = DECISION_COLOR.get(decision, "#333333")
+    icon_col, text_col = st.columns([1, 8])
+    with icon_col:
+        st.image(str(icon_path(decision)), width=72)
+    with text_col:
+        st.markdown(
+            f'<div style="background:{color};color:#ffffff;padding:18px 20px;'
+            f'border-radius:10px;font-size:32px;font-weight:700;">'
+            f"{decision.upper()}</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def simulated_tag() -> None:
+    st.markdown(
+        '<span style="background:#3d4c6b;color:#ffffff;padding:4px 8px;'
+        'border-radius:6px;font-weight:700;">SIMULATED</span>',
+        unsafe_allow_html=True,
+    )
+
+
+def _indexes(raw: pd.DataFrame) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
+    payer_index: dict[str, list[int]] = {}
+    merchant_index: dict[str, list[int]] = {}
+    for i, (payer_id, merchant_id) in enumerate(zip(raw["payer_id"], raw["merchant_id"])):
+        payer_index.setdefault(payer_id, []).append(i)
+        merchant_index.setdefault(merchant_id, []).append(i)
+    return payer_index, merchant_index
+
+
+@st.cache_resource
+def runtime() -> dict:
+    """Load the saved model, thresholds, rules, and payment history once."""
+    model, preprocess = load_model()
+    _load_artifacts()
+    version = config.MODEL_VERSION_TXT.read_text(encoding="utf-8").strip()
+    raw = pd.read_csv(
+        config.RAW_TRANSACTIONS_CSV,
+        parse_dates=["timestamp", "merchant_registration_date"],
+    )
+    raw["day"] = _day_index(raw["timestamp"])
+    raw = raw.sort_values(["timestamp", "transaction_id"]).reset_index(drop=True)
+    payer_index, merchant_index = _indexes(raw)
+    return {
+        "model": model,
+        "preprocess": preprocess,
+        "version": version,
+        "thresholds": json.loads(config.THRESHOLDS_JSON.read_text(encoding="utf-8")),
+        "severities": load_rule_severities(),
+        "raw": raw,
+        "payer_index": payer_index,
+        "merchant_index": merchant_index,
+        "last_ts": raw["timestamp"].max(),
+        "payers": sorted(payer_index),
+        "merchants": sorted(merchant_index),
+        "wilayas": sorted(WILAYA_CENTROIDS),
+    }
+
+
+def history_before(bundle: dict, payer_id: str, merchant_id: str, when: pd.Timestamp) -> pd.DataFrame:
+    """Earlier payments for this payer or merchant.
+
+    ``score_payment`` only reads those rows, so the score matches passing
+    the entire earlier log and stays well under a second.
+    """
+    raw: pd.DataFrame = bundle["raw"]
+    indexes = bundle["payer_index"].get(payer_id, []) + bundle["merchant_index"].get(merchant_id, [])
+    if not indexes:
+        return raw.iloc[0:0]
+    history = raw.iloc[indexes]
+    history = history.loc[history["timestamp"] < when]
+    return history.drop_duplicates(subset=["transaction_id"])
+
+
+def payer_home(bundle: dict, payer_id: str) -> str | None:
+    indexes = bundle["payer_index"].get(payer_id) or []
+    if not indexes:
+        return None
+    return str(bundle["raw"].iloc[indexes[0]]["payer_home_wilaya"])
+
+
+def merchant_fields(bundle: dict, merchant_id: str) -> tuple[str, str, object]:
+    row = bundle["raw"].iloc[bundle["merchant_index"][merchant_id][0]]
+    return str(row["merchant_category"]), str(row["merchant_wilaya"]), row["merchant_registration_date"]
+
+
+def choose_device(bundle: dict, payer_id: str, choice: str) -> str | None:
+    if choice == "missing":
+        return None
+    indexes = bundle["payer_index"].get(payer_id, [])
+    seen: list[str] = []
+    if indexes:
+        for device in bundle["raw"].iloc[indexes]["device_id"].tolist():
+            if isinstance(device, str) and device:
+                seen.append(device)
+    if choice == "usual":
+        if not seen:
+            return "D_APP_USUAL"
+        return Counter(seen).most_common(1)[0][0]
+    candidate = "D_APP_NEW"
+    taken = set(seen)
+    n = 1
+    while candidate in taken:
+        n += 1
+        candidate = f"D_APP_NEW_{n}"
+    return candidate
+
+
+def choose_coordinates(home_wilaya: str, choice: str) -> tuple[float, float] | None:
+    if choice == "missing":
+        return None
+    if choice == "home wilaya":
+        return WILAYA_CENTROIDS[home_wilaya]
+    for name, pair in WILAYA_CENTROIDS.items():
+        if name != home_wilaya:
+            return pair
+    return None
+
+
+def recent_payments(bundle: dict, payer_id: str, before: pd.Timestamp, n: int = 10) -> pd.DataFrame:
+    raw: pd.DataFrame = bundle["raw"]
+    past = raw.loc[(raw["payer_id"] == payer_id) & (raw["timestamp"] < before)]
+    return past.loc[:, list(_RECENT_COLUMNS)].tail(n)

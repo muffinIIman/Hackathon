@@ -1,0 +1,11 @@
+<svg width="64" height="64" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#1f3a5f"/>
+  <rect x="12" y="12" width="12" height="12" fill="#ffffff"/>
+  <rect x="28" y="12" width="8" height="8" fill="#ffffff"/>
+  <rect x="40" y="12" width="12" height="12" fill="#ffffff"/>
+  <rect x="12" y="28" width="8" height="8" fill="#ffffff"/>
+  <rect x="24" y="24" width="16" height="16" fill="#7eb6ff"/>
+  <rect x="44" y="28" width="8" height="8" fill="#ffffff"/>
+  <rect x="12" y="40" width="12" height="12" fill="#ffffff"/>
+  <rect x="40" y="40" width="12" height="12" fill="#ffffff"/>
+</svg>

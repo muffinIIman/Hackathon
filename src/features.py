@@ -40,12 +40,16 @@ FEATURE_COLUMNS: list[str] = [
     "payer_cnt_1h",
     "payer_cnt_24h",
     "payer_amt_sum_1h",
+    "secs_since_prev_payer_tx",
+    "payer_distinct_devices_24h",
     # Device
     "is_new_device_for_payer",
     "device_id_is_missing",
-    "device_os_is_missing",
+    # device_os_is_missing dropped: identical signal to device_id_is_missing
+    # (the generator and all real-world ingestion drop both together).
     # Amount
     "amount_over_payer_median",
+    "amount_zscore_within_category",
     # Location
     "distance_from_home_km",
     "wilaya_mismatch",
@@ -58,10 +62,45 @@ FEATURE_COLUMNS: list[str] = [
     "hour",
     "is_night",
     "day_of_week",
+    "hour_deviation_from_payer_usual",
 ]
 
 # Night window per the brief: 01:00-05:00 inclusive-exclusive (hours 1-4).
 NIGHT_HOURS = {1, 2, 3, 4}
+
+
+# ---------------------------------------------------------------------------
+# Category stats (for amount_zscore_within_category)
+# ---------------------------------------------------------------------------
+def compute_category_stats(df: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Return {category: {'mean': ..., 'std': ...}} for `amount_dzd`.
+
+    Pass the TRAINING-period slice of the data when computing these; the result
+    must then be reused for validation and test rows (no train/test contamination).
+    """
+    grp = df.groupby("merchant_category")["amount_dzd"].agg(["mean", "std"])
+    out: dict[str, dict[str, float]] = {}
+    for cat, row in grp.iterrows():
+        mean = float(row["mean"])
+        std = float(row["std"]) if row["std"] and not np.isnan(row["std"]) else 1.0
+        out[cat] = {"mean": mean, "std": max(std, 1e-6)}
+    return out
+
+
+def _apply_category_zscore(
+    amounts: np.ndarray,
+    categories: np.ndarray,
+    stats: dict[str, dict[str, float]],
+) -> np.ndarray:
+    """Vectorized z-score of `amounts` using per-category mean/std from `stats`."""
+    # Build aligned mean/std arrays via a vectorized lookup.
+    mean_map = {k: v["mean"] for k, v in stats.items()}
+    std_map = {k: v["std"] for k, v in stats.items()}
+    mean_arr = np.array([mean_map.get(c, np.nan) for c in categories], dtype=np.float64)
+    std_arr = np.array([std_map.get(c, np.nan) for c in categories], dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = (amounts - mean_arr) / std_arr
+    return z
 
 
 # ---------------------------------------------------------------------------
@@ -125,8 +164,18 @@ def _haversine_km_vec(
 # ---------------------------------------------------------------------------
 # Batch path
 # ---------------------------------------------------------------------------
-def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFrame:
+def build_batch_features(
+    df: pd.DataFrame,
+    *,
+    category_stats: dict[str, dict[str, float]] | None = None,
+    verbose: bool = True,
+) -> pd.DataFrame:
     """Compute all features in batch. Returns a DataFrame aligned with df.index.
+
+    If `category_stats` is None, stats are computed from `df` itself — this is
+    only safe when `df` is the training-period slice. Downstream code should
+    always pass explicit stats fitted on the training period so val/test use
+    the same reference distribution.
 
     Columns: FEATURE_COLUMNS plus `transaction_id`, `timestamp`, `payer_id`,
     `is_fraud`, `fraud_scenario` (for downstream convenience).
@@ -161,6 +210,44 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
     if verbose:
         print(f"  velocity (4 rolling windows): {time.perf_counter() - t0:.2f}s")
 
+    # --- secs_since_prev_payer_tx ------------------------------------------
+    t0 = time.perf_counter()
+    pos = np.arange(len(df), dtype=np.int64)
+    sub_t = df[["payer_id", "timestamp"]].assign(_pos=pos).sort_values(
+        ["payer_id", "timestamp"], kind="mergesort"
+    )
+    prev_ts = sub_t.groupby("payer_id", sort=False)["timestamp"].shift(1)
+    secs = (sub_t["timestamp"] - prev_ts).dt.total_seconds().to_numpy()
+    secs_since_prev = np.full(len(df), np.nan, dtype=np.float64)
+    secs_since_prev[sub_t["_pos"].to_numpy()] = secs
+    if verbose:
+        print(f"  secs_since_prev_payer_tx    : {time.perf_counter() - t0:.2f}s")
+
+    # --- payer_distinct_devices_24h ----------------------------------------
+    t0 = time.perf_counter()
+    dev_codes, _ = pd.factorize(df["device_id"])  # NaN -> -1
+    sub_dd = df[["payer_id", "timestamp"]].assign(_pos=pos, _dev=dev_codes).sort_values(
+        ["payer_id", "timestamp"], kind="mergesort"
+    )
+
+    def _nunique_nonneg(arr: np.ndarray) -> float:
+        a = arr[arr >= 0]
+        if len(a) == 0:
+            return 0.0
+        return float(len(np.unique(a)))
+
+    indexed_dd = sub_dd.set_index("timestamp")
+    rolled_dd = (
+        indexed_dd.groupby("payer_id", sort=False, group_keys=False)["_dev"]
+        .rolling("24h", closed="left")
+        .apply(_nunique_nonneg, raw=True)
+        .to_numpy()
+    )
+    distinct_devices_24h = np.full(len(df), 0.0, dtype=np.float64)
+    distinct_devices_24h[sub_dd["_pos"].to_numpy()] = np.nan_to_num(rolled_dd, nan=0.0)
+    if verbose:
+        print(f"  payer_distinct_devices_24h  : {time.perf_counter() - t0:.2f}s")
+
     # --- Device -------------------------------------------------------------
     t0 = time.perf_counter()
     # is_new_device_for_payer: first (payer_id, device_id) occurrence within payer history.
@@ -176,7 +263,6 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
     is_new_device[sub["_pos"].to_numpy()] = is_new_device_sorted
 
     device_id_missing = df["device_id"].isna().astype("int8").to_numpy()
-    device_os_missing = df["device_os"].isna().astype("int8").to_numpy()
     if verbose:
         print(f"  device                      : {time.perf_counter() - t0:.2f}s")
 
@@ -199,8 +285,22 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
         )
     amount_over_median = np.empty(len(df), dtype=np.float64)
     amount_over_median[sub_a["_pos"].to_numpy()] = ratio_sorted
+
+    # amount_zscore_within_category: uses train-fit stats if provided, otherwise
+    # falls back to stats of `df` (emit a warning so callers know the risk).
+    if category_stats is None:
+        category_stats = compute_category_stats(df)
+        if verbose:
+            print(
+                "  [warn] category_stats not provided; computing from df (train/test leak risk)"
+            )
+    amount_zscore = _apply_category_zscore(
+        df["amount_dzd"].to_numpy(dtype=np.float64),
+        df["merchant_category"].to_numpy(),
+        category_stats,
+    )
     if verbose:
-        print(f"  amount_over_payer_median    : {time.perf_counter() - t0:.2f}s")
+        print(f"  amount features (2)         : {time.perf_counter() - t0:.2f}s")
 
     # --- Location -----------------------------------------------------------
     t0 = time.perf_counter()
@@ -261,8 +361,24 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
     hour = df["timestamp"].dt.hour.to_numpy(dtype="int8")
     is_night = np.isin(hour, list(NIGHT_HOURS)).astype("int8")
     day_of_week = df["timestamp"].dt.dayofweek.to_numpy(dtype="int8")
+
+    # hour_deviation_from_payer_usual: expanding mean of hour per payer (shifted
+    # by 1), then circular distance |cur - usual|_{mod 24}.
+    sub_h = df[["payer_id", "timestamp"]].assign(_pos=pos, _hour=hour.astype(np.float64)).sort_values(
+        ["payer_id", "timestamp"], kind="mergesort"
+    )
+    usual_hour = (
+        sub_h.groupby("payer_id", sort=False, group_keys=False)["_hour"]
+        .transform(lambda s: s.expanding().mean().shift(1))
+        .to_numpy()
+    )
+    cur_hour = sub_h["_hour"].to_numpy()
+    diff = np.abs(cur_hour - usual_hour)
+    circ = np.minimum(diff, 24.0 - diff)
+    hour_dev_full = np.full(len(df), np.nan, dtype=np.float64)
+    hour_dev_full[sub_h["_pos"].to_numpy()] = circ
     if verbose:
-        print(f"  time                        : {time.perf_counter() - t0:.2f}s")
+        print(f"  time features (4)           : {time.perf_counter() - t0:.2f}s")
 
     # --- Assemble -----------------------------------------------------------
     out = pd.DataFrame(
@@ -271,10 +387,12 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
             "payer_cnt_1h": cnt_1h.astype(np.float32),
             "payer_cnt_24h": cnt_24h.astype(np.float32),
             "payer_amt_sum_1h": amt_sum_1h.astype(np.float32),
+            "secs_since_prev_payer_tx": secs_since_prev.astype(np.float32),
+            "payer_distinct_devices_24h": distinct_devices_24h.astype(np.float32),
             "is_new_device_for_payer": is_new_device.astype(np.float32),
             "device_id_is_missing": device_id_missing.astype(np.int8),
-            "device_os_is_missing": device_os_missing.astype(np.int8),
             "amount_over_payer_median": amount_over_median.astype(np.float32),
+            "amount_zscore_within_category": amount_zscore.astype(np.float32),
             "distance_from_home_km": distance.astype(np.float32),
             "wilaya_mismatch": wilaya_mismatch.astype(np.int8),
             "location_is_missing": location_missing.astype(np.int8),
@@ -284,6 +402,7 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
             "hour": hour.astype(np.int8),
             "is_night": is_night.astype(np.int8),
             "day_of_week": day_of_week.astype(np.int8),
+            "hour_deviation_from_payer_usual": hour_dev_full.astype(np.float32),
         },
         index=df.index,
     )
@@ -303,12 +422,21 @@ def build_batch_features(df: pd.DataFrame, *, verbose: bool = True) -> pd.DataFr
 # ---------------------------------------------------------------------------
 # Online path (one new payment against a history DataFrame)
 # ---------------------------------------------------------------------------
-def compute_online_features(payment: dict[str, Any], history: pd.DataFrame) -> dict[str, Any]:
+def compute_online_features(
+    payment: dict[str, Any],
+    history: pd.DataFrame,
+    *,
+    category_stats: dict[str, dict[str, float]] | None = None,
+) -> dict[str, Any]:
     """Compute features for a single new payment against `history`.
 
     `history` MUST have the same schema as the raw transactions table and MUST
     NOT include the current payment (or any row with timestamp >= payment['timestamp']).
     This function additionally filters strictly past rows to be defensive.
+
+    `category_stats` is required to compute `amount_zscore_within_category`
+    correctly. Pass the stats fitted on the training period; if None, the
+    z-score falls back to a crude pooled estimate over `history`.
 
     The returned dict has exactly `FEATURE_COLUMNS` keys. Values match the
     batch computation (see `tests/test_features.py`).
@@ -334,10 +462,21 @@ def compute_online_features(payment: dict[str, Any], history: pd.DataFrame) -> d
     cnt_24h = float(((payer_ts >= t - one_d) & (payer_ts < t)).sum())
     amt_sum_1h = float(past_payer.loc[(payer_ts >= t - one_h) & (payer_ts < t), "amount_dzd"].sum())
 
+    # secs_since_prev_payer_tx
+    if len(past_payer) == 0:
+        secs_since_prev_payer_tx = float("nan")
+    else:
+        prev_ts = past_payer["timestamp"].max()
+        secs_since_prev_payer_tx = float((t - prev_ts).total_seconds())
+
+    # payer_distinct_devices_24h
+    window_p = past_payer[past_payer["timestamp"] >= t - one_d]
+    devs_in_window = window_p["device_id"].dropna().astype(str)
+    payer_distinct_devices_24h = float(devs_in_window.nunique())
+
     # --- Device ---
     device = payment.get("device_id")
     device_id_missing = int(pd.isna(device))
-    device_os_missing = int(pd.isna(payment.get("device_os")))
     if pd.isna(device):
         is_new_device = float("nan")
     else:
@@ -350,6 +489,25 @@ def compute_online_features(payment: dict[str, Any], history: pd.DataFrame) -> d
     else:
         median = float(past_payer["amount_dzd"].median())
         amount_over_median = float(amt / median) if median > 0 else float("nan")
+
+    # --- Amount z-score within category (train-fit stats) ---
+    cat = payment["merchant_category"]
+    if category_stats is not None and cat in category_stats:
+        cat_mean = category_stats[cat]["mean"]
+        cat_std = category_stats[cat]["std"]
+    else:
+        # Fallback: pooled stats across history for this category (only used if
+        # caller forgot to pass stats; emit nothing so tests stay quiet).
+        same_cat = history[history["merchant_category"] == cat]
+        if len(same_cat) < 2:
+            cat_mean, cat_std = float("nan"), float("nan")
+        else:
+            cat_mean = float(same_cat["amount_dzd"].mean())
+            cat_std = max(float(same_cat["amount_dzd"].std()), 1e-6)
+    if np.isnan(cat_mean) or np.isnan(cat_std) or cat_std == 0:
+        amount_zscore_within_category = float("nan")
+    else:
+        amount_zscore_within_category = float((amt - cat_mean) / cat_std)
 
     # --- Location ---
     home_lat, home_lon = WILAYA_CENTROIDS.get(
@@ -387,15 +545,25 @@ def compute_online_features(payment: dict[str, Any], history: pd.DataFrame) -> d
     is_night = int(hour in NIGHT_HOURS)
     day_of_week = int(t.dayofweek)
 
+    # hour_deviation_from_payer_usual
+    if len(past_payer) == 0:
+        hour_deviation_from_payer_usual = float("nan")
+    else:
+        usual_hour = float(past_payer["timestamp"].dt.hour.mean())
+        diff = abs(float(hour) - usual_hour)
+        hour_deviation_from_payer_usual = float(min(diff, 24.0 - diff))
+
     return {
         "payer_cnt_10min": cnt_10min,
         "payer_cnt_1h": cnt_1h,
         "payer_cnt_24h": cnt_24h,
         "payer_amt_sum_1h": amt_sum_1h,
+        "secs_since_prev_payer_tx": secs_since_prev_payer_tx,
+        "payer_distinct_devices_24h": payer_distinct_devices_24h,
         "is_new_device_for_payer": is_new_device,
         "device_id_is_missing": device_id_missing,
-        "device_os_is_missing": device_os_missing,
         "amount_over_payer_median": amount_over_median,
+        "amount_zscore_within_category": amount_zscore_within_category,
         "distance_from_home_km": distance,
         "wilaya_mismatch": wilaya_mismatch,
         "location_is_missing": location_missing,
@@ -405,6 +573,7 @@ def compute_online_features(payment: dict[str, Any], history: pd.DataFrame) -> d
         "hour": hour,
         "is_night": is_night,
         "day_of_week": day_of_week,
+        "hour_deviation_from_payer_usual": hour_deviation_from_payer_usual,
     }
 
 
@@ -428,23 +597,43 @@ def _print_sanity_table(feat: pd.DataFrame) -> None:
         print(tbl.to_string())
 
 
+def _day_of_period(ts: pd.Series, start_dt: pd.Timestamp) -> pd.Series:
+    return ((ts - start_dt).dt.days + 1).astype(int)
+
+
 def main() -> None:
+    import json
+    from src.single_feature_eval import evaluate_single_features, print_single_feature_table
+
     config.ensure_dirs()
     print(f"Loading {config.RAW_TRANSACTIONS_CSV} ...")
     df = pd.read_csv(config.RAW_TRANSACTIONS_CSV, parse_dates=["timestamp"])
     print(f"Loaded {len(df):,} rows.")
 
+    # --- Train-period mask + category stats (no leakage into val/test) ------
+    start_dt = pd.Timestamp(config.START_DATE)
+    day = _day_of_period(df["timestamp"], start_dt)
+    train_mask = (day >= config.TRAIN_DAYS[0]) & (day <= config.TRAIN_DAYS[1])
+    print(f"Training rows (days {config.TRAIN_DAYS[0]}-{config.TRAIN_DAYS[1]}): {int(train_mask.sum()):,}")
+
+    category_stats = compute_category_stats(df.loc[train_mask])
+    stats_path = config.PROCESSED_DIR / "category_stats.pkl"
+    with open(stats_path, "wb") as f:
+        import pickle
+        pickle.dump(category_stats, f)
+    print(f"Saved train-period category stats to: {stats_path}")
+
     # --- 1. 10% sample first ------------------------------------------------
     print(f"\n[dev] Building features on a 10% sample (n={len(df)//10:,}) ...")
     sample = df.sample(frac=0.10, random_state=config.SEED).sort_values("timestamp").reset_index(drop=True)
     t0 = time.perf_counter()
-    sample_feat = build_batch_features(sample, verbose=True)
+    _ = build_batch_features(sample, category_stats=category_stats, verbose=True)
     print(f"[dev] 10% sample total elapsed: {time.perf_counter() - t0:.2f}s")
 
     # --- 2. Full dataset ----------------------------------------------------
     print(f"\n[full] Building features on the full dataset (n={len(df):,}) ...")
     t0 = time.perf_counter()
-    feat = build_batch_features(df, verbose=True)
+    feat = build_batch_features(df, category_stats=category_stats, verbose=True)
     print(f"[full] total elapsed: {time.perf_counter() - t0:.2f}s")
 
     # --- 3. Save ------------------------------------------------------------
@@ -457,6 +646,13 @@ def main() -> None:
         print(f"  - {c}")
 
     _print_sanity_table(feat)
+
+    # --- 4. Single-feature precision/recall analysis on TRAIN only ----------
+    train_feat = feat.loc[train_mask.to_numpy()]
+    results = evaluate_single_features(train_feat, FEATURE_COLUMNS)
+    print_single_feature_table(results)
+    with open(config.PROCESSED_DIR / "single_feature_eval.json", "w") as f:
+        json.dump(results, f, indent=2, default=float)
 
 
 if __name__ == "__main__":

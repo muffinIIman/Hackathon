@@ -25,6 +25,7 @@ from src import config
 from src.features import (
     FEATURE_COLUMNS,
     build_batch_features,
+    compute_category_stats,
     compute_online_features,
 )
 
@@ -49,8 +50,14 @@ def raw_df() -> pd.DataFrame:
 
 
 @pytest.fixture(scope="module")
-def batch_features(raw_df: pd.DataFrame) -> pd.DataFrame:
-    return build_batch_features(raw_df, verbose=False)
+def category_stats(raw_df: pd.DataFrame) -> dict:
+    """Shared category stats so batch and online use the SAME reference distribution."""
+    return compute_category_stats(raw_df)
+
+
+@pytest.fixture(scope="module")
+def batch_features(raw_df: pd.DataFrame, category_stats: dict) -> pd.DataFrame:
+    return build_batch_features(raw_df, category_stats=category_stats, verbose=False)
 
 
 def _pick_row_with_history(raw_df: pd.DataFrame, min_payer_hist: int = 3, min_future: int = 5) -> int:
@@ -70,7 +77,7 @@ def _pick_row_with_history(raw_df: pd.DataFrame, min_payer_hist: int = 3, min_fu
 # No-leakage: mutating future rows
 # ---------------------------------------------------------------------------
 def test_leakage_future_mutation_does_not_change_current_features(
-    raw_df: pd.DataFrame, batch_features: pd.DataFrame
+    raw_df: pd.DataFrame, batch_features: pd.DataFrame, category_stats: dict
 ) -> None:
     idx = _pick_row_with_history(raw_df)
     row = raw_df.iloc[idx]
@@ -87,7 +94,9 @@ def test_leakage_future_mutation_does_not_change_current_features(
     mutated.loc[future_mask, "tx_latitude"] = 0.0
     mutated.loc[future_mask, "tx_longitude"] = 0.0
 
-    mutated_features = build_batch_features(mutated, verbose=False)
+    mutated_features = build_batch_features(
+        mutated, category_stats=category_stats, verbose=False
+    )
     actual = mutated_features.iloc[idx][FEATURE_COLUMNS]
 
     _assert_feature_rows_equal(actual, expected, context="future-mutation")
@@ -97,7 +106,7 @@ def test_leakage_future_mutation_does_not_change_current_features(
 # No-leakage: truncating to past + current row reproduces the same features
 # ---------------------------------------------------------------------------
 def test_leakage_truncation_reproduces_current_features(
-    raw_df: pd.DataFrame, batch_features: pd.DataFrame
+    raw_df: pd.DataFrame, batch_features: pd.DataFrame, category_stats: dict
 ) -> None:
     idx = _pick_row_with_history(raw_df)
     row = raw_df.iloc[idx]
@@ -113,7 +122,9 @@ def test_leakage_truncation_reproduces_current_features(
     truncated["timestamp"] = pd.to_datetime(truncated["timestamp"])
     truncated["amount_dzd"] = pd.to_numeric(truncated["amount_dzd"])
 
-    truncated_features = build_batch_features(truncated, verbose=False)
+    truncated_features = build_batch_features(
+        truncated, category_stats=category_stats, verbose=False
+    )
     actual = truncated_features.iloc[-1][FEATURE_COLUMNS]
 
     _assert_feature_rows_equal(actual, expected, context="truncation")
@@ -123,7 +134,7 @@ def test_leakage_truncation_reproduces_current_features(
 # Batch == online
 # ---------------------------------------------------------------------------
 def test_batch_matches_online(
-    raw_df: pd.DataFrame, batch_features: pd.DataFrame
+    raw_df: pd.DataFrame, batch_features: pd.DataFrame, category_stats: dict
 ) -> None:
     idx = _pick_row_with_history(raw_df)
     row = raw_df.iloc[idx]
@@ -135,7 +146,7 @@ def test_batch_matches_online(
     payment = row.to_dict()
     # Ensure types align with what score_payment will receive.
     payment["timestamp"] = pd.Timestamp(payment["timestamp"])
-    online = compute_online_features(payment, history)
+    online = compute_online_features(payment, history, category_stats=category_stats)
 
     for col in FEATURE_COLUMNS:
         _assert_scalar_equal(online[col], expected[col], col=col, context="batch-vs-online")

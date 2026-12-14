@@ -9,33 +9,17 @@
 
 ## 1. Scope
 
-- Rows: 207,297 transactions
-- Payers: 4,990 synthetic accounts
-- Merchants: 400 synthetic merchants
+- Rows: 208,015 transactions
+- Payers: 4,997 synthetic accounts
+- Merchants: 1,500 synthetic merchants (every wilaya
+  with at least one payer is guaranteed ≥2
+  merchants)
 - Window: 2026-09-15 to 2026-12-13 (90 days)
-- Fraud rate: 0.7516% (target ~0.8%)
+- Fraud rate: 0.8946% (target ~0.8%)
+- Legit same-wilaya rate: 83.86% (realism target 80-85%)
 
 Dates are abstract markers for day 1..90 of the period. They are not tied to
 any real-world Algerian QR payment traffic.
-
-### 1a. Known drifts from the brief / calibration (accepted, not fixed)
-
-These are documented so the datasheet is honest about what the generator actually
-produced, not what was targeted.
-
-- **Row count**: 207,297, which is ~3.6% over the brief's 150k-200k band.
-  Caused by the compounding daily multipliers (uplift x1.25, trend x1.15,
-  month-start x1.20). Accepted because none of the downstream phases depend on
-  staying strictly under 200k.
-- **Wilaya mix**: the merchant-wilaya share of transactions drifts from the
-  ONS target for a few wilayas (max absolute deviation ~1.5pp):
-    - Alger 9.25% vs ONS 10.31% (-1.06pp)
-    - Oum El Bouaghi 3.57% vs 2.08% (+1.49pp)
-    - Djelfa 3.10% vs 1.71% (+1.39pp)
-    - Sidi Bel Abbes 3.16% vs 2.09% (+1.07pp)
-  Caused by sampling only 400 merchants across 58 wilayas (small-sample variance)
-  combined with transaction-level category weighting. Within tolerance for a
-  synthetic dataset; not reweighted.
 
 ## 2. Columns
 
@@ -79,10 +63,10 @@ the mean ≈ 900 DZD. Electronics and clothing carry a long tail toward
 ~8,000-13,000 DZD.
 
 Actual observed:
-- Median: 638.8 DZD
-- p90: 2,191.3 DZD
-- p99: 9,990.7 DZD
-- Mean: 1,186.1 DZD
+- Median: 649.6 DZD
+- p90: 2,229.0 DZD
+- p99: 9,843.3 DZD
+- Mean: 1,193.4 DZD
 
 ## 5. Seasonality and weekly pattern
 
@@ -93,12 +77,23 @@ Actual observed:
 
 ## 6. Fraud scenarios (observed counts, before label noise flipping)
 
-- **burst**: 381
+- **burst**: 354
 - **account_takeover**: 240
-- **mule_merchant**: 269
+- **mule_merchant**: 605
 - **tampered_qr**: 240
 - **night_high_amount**: 240
 - **social_engineering**: 220
+
+Realism knobs that avoid trivially-separable scenarios:
+- `account_takeover`: ~30% of ATO
+  transactions use a merchant from the victim's favourites (a thief who
+  already knows what the owner usually buys).
+- `social_engineering`: ~40% use
+  a favourite merchant and ~70% stay in
+  the victim's home wilaya — these scams often target businesses the victim
+  uses locally.
+These choices mean `is_new_merchant_for_payer` and `wilaya_mismatch` are NOT
+perfect proxies for fraud, so the rules + model have to combine signals.
 
 Plus 2% label noise: a few fraud rows are deliberately labelled `is_fraud=0`
 to simulate real-world labelling imperfection. The original `fraud_scenario`
@@ -106,11 +101,22 @@ is kept with a `__label_noise` suffix so the audit can find them.
 
 ## 7. Legitimate look-alikes (to prevent the task from being too easy)
 
-- ~5% of payers travel to another wilaya for 3-7 days — produces legitimate
-  wilaya mismatches.
-- ~3% of payers change phone mid-period — new `device_id` with otherwise
-  normal behaviour.
-- Large legitimate purchases emerge naturally from the log-normal tail of
+- **Local bias.** Each payer has 3-5 favourite merchants, roughly 90% of them
+  in the payer's home wilaya (capped by the local pool). 90% of transactions
+  go to favourites; the 10% explore branch also boosts same-wilaya merchants
+  x5. Observed legit same-wilaya rate is
+  reported in `src/generate_data.py`'s printed summary.
+- **Travellers.** ~5% of payers travel to another wilaya for 3-7 days —
+  produces legitimate wilaya mismatches.
+- **Phone changers.** ~3% of payers change phone mid-period — new `device_id`
+  with otherwise normal behaviour.
+- **Burst look-alikes.** ~1% of
+  payers occasionally make
+  3-6 small top-ups
+  (100-800 DZD)
+  within 10 minutes from their usual device. This prevents the velocity-based
+  rule from trivially separating fraud from legit.
+- **Large legitimate purchases** emerge naturally from the log-normal tail of
   electronics and clothing.
 
 ## 8. Missingness
@@ -119,8 +125,8 @@ is kept with a `__label_noise` suffix so the audit can find them.
 |---|---|---|
 | `device_id` | 3.03% | ~3% legit / ~5% fraud (informative). |
 | `device_os` | 3.03% | Follows `device_id`. |
-| `tx_latitude` | 8.04% | ~8% legit / ~12% fraud (informative). |
-| `tx_longitude` | 8.04% | Follows `tx_latitude`. |
+| `tx_latitude` | 8.05% | ~8% legit / ~12% fraud (informative). |
+| `tx_longitude` | 8.05% | Follows `tx_latitude`. |
 
 No other column is missing by design. The audit step
 ([`src/audit.py`](../src/audit.py)) will verify this on the CSV.

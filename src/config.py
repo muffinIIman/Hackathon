@@ -51,10 +51,33 @@ TEST_DAYS: tuple[int, int] = (76, 90)
 # Synthetic generator parameters (brief Phase 1)
 # ---------------------------------------------------------------------------
 N_PAYERS: int = 5_000
-N_MERCHANTS: int = 400
-TARGET_N_TRANSACTIONS: int = 180_000  # inside the 150k-200k band
-FRAUD_RATE: float = 0.008             # ~0.8%
-LABEL_NOISE_RATE: float = 0.02        # 2% of fraud labels flipped to 0
+N_MERCHANTS: int = 1_500               # bumped from 400 so every payer-wilaya has local options
+MIN_MERCHANTS_PER_PAYER_WILAYA: int = 2
+TARGET_N_TRANSACTIONS: int = 180_000   # inside the 150k-200k band
+FRAUD_RATE: float = 0.008              # ~0.8%
+LABEL_NOISE_RATE: float = 0.02         # 2% of fraud labels flipped to 0
+
+# Favourites + local bias (realism pass): target ~80-85% of legit payments in
+# the payer's home wilaya.
+FAVOURITE_TARGET_LOCAL_SHARE: float = 0.90   # aim 90% of favourites local when pool allows
+TX_FAVOURITE_SHARE: float = 0.90             # 90% of txs pick from favourites
+EXPLORE_LOCAL_BOOST: float = 5.0             # non-favourite picks: 5x weight for same-wilaya
+
+# Fraud-scenario realism knobs (so scenarios do not look trivially different
+# from legit traffic on their own single features).
+SOCIAL_FRAC_KNOWN_MERCHANT: float = 0.40   # social_engineering: 40% at a favourite
+SOCIAL_FRAC_LOCAL: float = 0.70            # social_engineering: 70% at a same-wilaya merchant
+ATO_FRAC_KNOWN_MERCHANT: float = 0.30      # account_takeover: 30% at a favourite
+
+# Legit burst look-alikes: ~1% of payers occasionally make 3-6 small top-ups
+# within 10 min from their usual device.
+LEGIT_BURST_PAYER_RATE: float = 0.01
+LEGIT_BURST_PER_PAYER_MIN: int = 1
+LEGIT_BURST_PER_PAYER_MAX: int = 3
+LEGIT_BURST_TXS_MIN: int = 3
+LEGIT_BURST_TXS_MAX: int = 6
+LEGIT_BURST_AMOUNT_MIN_DZD: float = 100.0
+LEGIT_BURST_AMOUNT_MAX_DZD: float = 800.0
 
 # Missingness rates (slightly higher on fraud so missingness is informative).
 P_DEVICE_MISSING_LEGIT: float = 0.03
@@ -76,11 +99,11 @@ TREND_END_MULTIPLIER: float = 1.15        # linear growth from day 1 to day 90
 # Rule parameters (used in Phase 4)
 # ---------------------------------------------------------------------------
 BURST_WINDOW_MIN: int = 10
-BURST_MIN_TXS: int = 5
+BURST_MIN_TXS: int = 5          # TOTAL payments in the window including the current tx
 ATO_AMOUNT_MULT: float = 5.0
 YOUNG_MERCHANT_MAX_AGE_DAYS: int = 14
 YOUNG_MERCHANT_MIN_NEW_PAYERS_24H: int = 20
-HARD_BLOCK_AMOUNT_DZD: float = 50_000.0
+HARD_BLOCK_AMOUNT_DZD: float = 20_000.0   # dropped from 50k to be sensitive enough to measure
 NIGHT_START_HOUR: int = 1
 NIGHT_END_HOUR: int = 5
 
@@ -90,7 +113,7 @@ NIGHT_END_HOUR: int = 5
 DEFAULT_REVIEW_THRESHOLD: float = 0.30
 DEFAULT_BLOCK_THRESHOLD: float = 0.80
 MAX_REVIEW_RATE_ON_VAL: float = 0.02
-BLOCK_PRECISION_FLOOR_ON_VAL: float = 0.80
+BLOCK_PRECISION_FLOOR_ON_VAL: float = 0.90   # coach constraint: block-severity rules must hit >=90% precision on val
 
 
 def ensure_dirs() -> None:

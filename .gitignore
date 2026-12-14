@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.DS_Store
+# large regenerable artefacts
+data/processed/features.pkl
+data/processed/category_stats.pkl
+data/processed/single_feature_eval.json

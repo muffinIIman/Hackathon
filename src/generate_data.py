@@ -177,27 +177,57 @@ def _generate_merchants(
     wilaya_names: np.ndarray,
     wilaya_weights: np.ndarray,
     start_dt: datetime,
+    payer_wilayas: np.ndarray | None = None,
 ) -> pd.DataFrame:
+    """Produce N_MERCHANTS merchants, guaranteeing at least
+    ``config.MIN_MERCHANTS_PER_PAYER_WILAYA`` merchants in every wilaya that
+    appears in ``payer_wilayas``. Remaining merchants are drawn by ONS weights.
+    """
     n = config.N_MERCHANTS
     # Category assignment via a weighted multinomial.
     cat_names = list(CATEGORIES.keys())
     cat_probs = np.array([CATEGORIES[c].share for c in cat_names], dtype=float)
     cat_probs = cat_probs / cat_probs.sum()
     cats = rng.choice(cat_names, size=n, p=cat_probs)
-    # Wilayas drawn from the ONS business-register weights.
-    wilayas = rng.choice(wilaya_names, size=n, p=wilaya_weights)
+
+    # Step 1: guarantee a local-merchant pool for every wilaya with payers.
+    reserved: list[str] = []
+    if payer_wilayas is not None:
+        unique_payer_wilayas = sorted(set(payer_wilayas))
+        per_wilaya = config.MIN_MERCHANTS_PER_PAYER_WILAYA
+        reserved_total = per_wilaya * len(unique_payer_wilayas)
+        if reserved_total > n - 100:
+            raise RuntimeError(
+                f"Reserved {reserved_total} merchants would leave <100 free "
+                f"for weighted sampling. Lower MIN_MERCHANTS_PER_PAYER_WILAYA "
+                f"or raise N_MERCHANTS."
+            )
+        for w in unique_payer_wilayas:
+            reserved.extend([w] * per_wilaya)
+
+    # Step 2: fill the rest from the ONS weights.
+    remaining_count = n - len(reserved)
+    extra = rng.choice(wilaya_names, size=remaining_count, p=wilaya_weights)
+    all_wilayas = np.concatenate([np.array(reserved), extra])
+    # Shuffle so merchant_id ordering is not clustered by wilaya.
+    perm = rng.permutation(n)
+    wilayas = all_wilayas[perm]
+
     merchant_ids = np.array([f"M{idx:05d}" for idx in range(n)])
 
-    # Registration dates:
-    # - 85% old merchants (registered 180-1800 days before period start)
-    # - 10% medium (30-180 days old)
-    # - 5% recently registered (0-14 days old at the moment they first appear).
-    #   These are used by scenario 3 (mule merchant).
+    # Registration dates: 85% old / 10% medium / 5% recent (for scenario 3).
+    # Recent merchants are SPREAD across the simulation window so that the
+    # mule-merchant fraud (which anchors its spike to a recent merchant's
+    # registration) lands in every split (train/val/test), not just the first
+    # few days. ages_before_start is negative for merchants registered after
+    # start_dt (i.e. inside the simulation period).
     kind = rng.choice(["old", "medium", "recent"], size=n, p=[0.85, 0.10, 0.05])
+    recent_age_lo = -(config.N_DAYS - 5)   # register up to ~5 days before period end
+    recent_age_hi = 15                      # or up to 14 days before start
     ages_before_start = np.where(
         kind == "old", rng.integers(180, 1_800, size=n),
         np.where(kind == "medium", rng.integers(30, 180, size=n),
-                 rng.integers(-5, 15, size=n)),  # recent: may register a few days into the period
+                 rng.integers(recent_age_lo, recent_age_hi, size=n)),
     )
     reg_dates = [start_dt - timedelta(days=int(a)) for a in ages_before_start]
 
@@ -208,7 +238,7 @@ def _generate_merchants(
             "merchant_wilaya": wilayas,
             "merchant_registration_date": [d.date().isoformat() for d in reg_dates],
             "_reg_dt": reg_dates,
-            "_kind": kind,  # internal marker, dropped before saving
+            "_kind": kind,
         }
     )
 
@@ -218,23 +248,51 @@ def _pick_favourite_merchants(
     payers: pd.DataFrame,
     merchants: pd.DataFrame,
 ) -> dict[str, np.ndarray]:
-    """Each payer gets 3-5 favourite merchants, biased toward the home wilaya."""
-    out: dict[str, np.ndarray] = {}
+    """Each payer gets 3-5 favourite merchants. Target
+    ``config.FAVOURITE_TARGET_LOCAL_SHARE`` of them from the payer's home
+    wilaya (capped by the local pool size). Remainder sampled from any
+    merchant with category weighting.
+    """
     merchant_ids = merchants["merchant_id"].to_numpy()
     merchant_wilayas = merchants["merchant_wilaya"].to_numpy()
     merchant_cats = merchants["merchant_category"].to_numpy()
     cat_weights = np.array(
         [CATEGORIES[c].typical_tx_weight for c in merchant_cats], dtype=float
     )
+
+    # Precompute per-wilaya merchant indices for a fast local-pool lookup.
+    local_idx_by_wilaya: dict[str, np.ndarray] = {}
+    for i, w in enumerate(merchant_wilayas):
+        local_idx_by_wilaya.setdefault(w, []).append(i)
+    local_idx_by_wilaya = {w: np.asarray(v, dtype=np.int64) for w, v in local_idx_by_wilaya.items()}
+
+    all_idx = np.arange(len(merchant_ids), dtype=np.int64)
+    out: dict[str, np.ndarray] = {}
     for _, row in payers.iterrows():
+        home = row["payer_home_wilaya"]
         n_fav = int(rng.integers(3, 6))
-        # 70% weight to merchants in the same wilaya, 30% to any merchant.
-        same_wilaya = merchant_wilayas == row["payer_home_wilaya"]
-        probs = cat_weights.copy()
-        probs[same_wilaya] *= 3.0
-        probs = probs / probs.sum()
-        chosen = rng.choice(merchant_ids, size=n_fav, replace=False, p=probs)
-        out[row["payer_id"]] = chosen
+        local_pool = local_idx_by_wilaya.get(home, np.empty(0, dtype=np.int64))
+
+        n_local_target = max(1, int(round(config.FAVOURITE_TARGET_LOCAL_SHARE * n_fav)))
+        n_local = min(n_local_target, len(local_pool))
+        n_other = n_fav - n_local
+
+        chosen: list[int] = []
+        if n_local > 0:
+            local_w = cat_weights[local_pool]
+            local_w = local_w / local_w.sum()
+            local_pick = rng.choice(local_pool, size=n_local, replace=False, p=local_w)
+            chosen.extend(int(i) for i in local_pick)
+        if n_other > 0:
+            remaining_mask = np.ones(len(all_idx), dtype=bool)
+            remaining_mask[np.array(chosen, dtype=np.int64)] = False
+            rem_idx = all_idx[remaining_mask]
+            rem_w = cat_weights[rem_idx]
+            rem_w = rem_w / rem_w.sum()
+            other_pick = rng.choice(rem_idx, size=n_other, replace=False, p=rem_w)
+            chosen.extend(int(i) for i in other_pick)
+
+        out[row["payer_id"]] = merchant_ids[np.array(chosen, dtype=np.int64)]
     return out
 
 
@@ -283,6 +341,7 @@ def _generate_legit_transactions(
     }
     merchant_ids = merchants["merchant_id"].to_numpy()
     merchant_cats = merchants["merchant_category"].to_numpy()
+    merchant_wilayas_arr = merchants["merchant_wilaya"].to_numpy()
     merchant_weights = np.array(
         [CATEGORIES[c].typical_tx_weight for c in merchant_cats], dtype=float
     )
@@ -318,15 +377,24 @@ def _generate_legit_transactions(
         eligible_probs = merchant_probs[eligible_idx]
         eligible_probs = eligible_probs / eligible_probs.sum()
 
+        # Pre-slice merchant wilayas for the eligible subset (same for the whole day).
+        eligible_wilayas = merchant_wilayas_arr[eligible_idx]
+
         for i in range(n_today):
             pidx = int(payer_pick[i])
             pid = payer_ids[pidx]
+            payer_home = home_wilayas[pidx]
             favs = favourites[pid]
-            # 80% of the time pick a favourite merchant; 20% explore.
-            if rng.random() < 0.80:
+            # 90% favourites / 10% explore (explore also prefers same-wilaya).
+            if rng.random() < config.TX_FAVOURITE_SHARE:
                 mid = str(rng.choice(favs))
             else:
-                mid = str(merchant_ids[rng.choice(eligible_idx, p=eligible_probs)])
+                local_boost = np.where(
+                    eligible_wilayas == payer_home, config.EXPLORE_LOCAL_BOOST, 1.0
+                )
+                payer_explore_probs = eligible_probs * local_boost
+                payer_explore_probs = payer_explore_probs / payer_explore_probs.sum()
+                mid = str(merchant_ids[rng.choice(eligible_idx, p=payer_explore_probs)])
             # Guard: a brand-new merchant may not yet be registered for this payer.
             if merchants_by_id[mid][3] > day_dt:
                 mid = str(merchant_ids[rng.choice(eligible_idx, p=eligible_probs)])
@@ -460,9 +528,14 @@ def _generate_fraud_ato(
     merchants: pd.DataFrame,
     payer_medians: dict[str, float],
     wilaya_names: np.ndarray,
+    favourites: dict[str, np.ndarray],
     start_dt: datetime,
 ) -> pd.DataFrame:
-    """Scenario 2: account takeover (new device + different wilaya + big amount)."""
+    """Scenario 2: account takeover (new device + different wilaya + big amount).
+
+    Realism: ``config.ATO_FRAC_KNOWN_MERCHANT`` (~30%) use a merchant from the
+    payer's favourites — a thief sometimes targets places the real owner uses.
+    """
     rows: list[dict] = []
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
@@ -475,8 +548,11 @@ def _generate_fraud_ato(
         other_wilaya = home
         while other_wilaya == home:
             other_wilaya = str(rng.choice(wilaya_names))
-        # Pick any merchant.
-        mid = str(rng.choice(merchant_ids))
+        # 30% at a known (favourite) merchant, else any merchant.
+        if rng.random() < config.ATO_FRAC_KNOWN_MERCHANT:
+            mid = str(rng.choice(favourites[pid]))
+        else:
+            mid = str(rng.choice(merchant_ids))
         mrow = merchants_by_id[mid]
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(10.0, 40.0)), 2)
@@ -513,15 +589,18 @@ def _generate_fraud_mule_merchants(
 ) -> pd.DataFrame:
     """Scenario 3: a recently registered merchant suddenly receives many first-time payers."""
     rows: list[dict] = []
-    # Candidate mules: merchants registered 0-14 days before the period or inside it.
+    # Candidate mules: any "recent" merchant registered up to 14 days before
+    # the period or at any time inside it (we leave ~2 days after registration
+    # for the spike to occur before the period ends).
     period_end = start_dt + timedelta(days=config.N_DAYS - 1)
     cand = merchants[
         (merchants["_reg_dt"] >= start_dt - timedelta(days=14))
-        & (merchants["_reg_dt"] <= period_end - timedelta(days=5))
+        & (merchants["_reg_dt"] <= period_end - timedelta(days=2))
     ]
     if len(cand) == 0:
         return pd.DataFrame(rows)
-    n_mules = min(5, len(cand))
+    # Pick more mules so each split (train/val/test) gets some mule_merchant fraud.
+    n_mules = min(12, len(cand))
     mules = cand.sample(n=n_mules, random_state=int(rng.integers(0, 2**31)))
     payer_ids = payers["payer_id"].to_numpy()
     home_wilayas = payers["payer_home_wilaya"].to_numpy()
@@ -674,6 +753,46 @@ def _generate_fraud_night(
     return pd.DataFrame(rows)
 
 
+def _pick_scenario_merchant(
+    rng: np.random.Generator,
+    favs: np.ndarray,
+    merchant_ids: np.ndarray,
+    merchant_wilayas_arr: np.ndarray,
+    home: str,
+    want_known: bool,
+    want_local: bool,
+) -> str:
+    """Pick a merchant satisfying (known, local) preferences, with sensible fallbacks."""
+    favs_set = set(map(str, favs))
+    # Build a quick lookup: merchant_id -> wilaya.
+    id_to_wilaya = dict(zip(merchant_ids, merchant_wilayas_arr))
+
+    if want_known and want_local:
+        candidates = [f for f in favs if id_to_wilaya.get(f) == home]
+        if not candidates:
+            candidates = list(favs)
+    elif want_known and not want_local:
+        candidates = [f for f in favs if id_to_wilaya.get(f) != home]
+        if not candidates:
+            candidates = list(favs)
+    elif not want_known and want_local:
+        mask = (merchant_wilayas_arr == home) & np.array(
+            [mid not in favs_set for mid in merchant_ids]
+        )
+        candidates = merchant_ids[mask]
+        if len(candidates) == 0:
+            candidates = merchant_ids[merchant_wilayas_arr == home]
+    else:  # not known and not local
+        mask = (merchant_wilayas_arr != home) & np.array(
+            [mid not in favs_set for mid in merchant_ids]
+        )
+        candidates = merchant_ids[mask]
+        if len(candidates) == 0:
+            candidates = merchant_ids[merchant_wilayas_arr != home]
+
+    return str(rng.choice(np.asarray(candidates)))
+
+
 def _generate_fraud_social(
     rng: np.random.Generator,
     payers: pd.DataFrame,
@@ -683,22 +802,27 @@ def _generate_fraud_social(
     payer_devices: dict[str, list[tuple[str, str]]],
     start_dt: datetime,
 ) -> pd.DataFrame:
-    """Scenario 6: usual device + home location, but a very large amount to a new merchant (hard case)."""
+    """Scenario 6: usual device + home location, large amount (hard case).
+
+    Realism: ``config.SOCIAL_FRAC_KNOWN_MERCHANT`` (~40%) use a favourite
+    merchant and ``config.SOCIAL_FRAC_LOCAL`` (~70%) stay in the payer's home
+    wilaya. These scams often target businesses the victim already uses.
+    """
     rows: list[dict] = []
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
+    merchant_wilayas_arr = merchants["merchant_wilaya"].to_numpy()
     n = 220
     for _ in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
-        favs = set(favourites[pid])
-        # Non-favourite merchant.
-        mid = str(rng.choice(merchant_ids))
-        tries = 0
-        while mid in favs and tries < 5:
-            mid = str(rng.choice(merchant_ids))
-            tries += 1
+        favs = favourites[pid]
+        want_known = rng.random() < config.SOCIAL_FRAC_KNOWN_MERCHANT
+        want_local = rng.random() < config.SOCIAL_FRAC_LOCAL
+        mid = _pick_scenario_merchant(
+            rng, favs, merchant_ids, merchant_wilayas_arr, home, want_known, want_local
+        )
         mrow = merchants_by_id[mid]
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(15.0, 60.0)), 2)
@@ -726,6 +850,86 @@ def _generate_fraud_social(
                 "fraud_scenario": "social_engineering",
             }
         )
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Legitimate burst look-alikes
+# ---------------------------------------------------------------------------
+def _generate_legit_bursts(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_devices: dict[str, list[tuple[str, str]]],
+    favourites: dict[str, np.ndarray],
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """~1% of payers occasionally make 3-6 small top-ups within 10 min from
+    their usual device. These are LEGITIMATE (is_fraud=0) and exist precisely
+    to ensure the burst-velocity feature cannot single-handedly separate fraud
+    from legit traffic.
+    """
+    rows: list[dict] = []
+    merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+
+    n_burst_payers = max(1, int(round(config.LEGIT_BURST_PAYER_RATE * len(payers))))
+    chosen = payers.sample(
+        n=n_burst_payers, random_state=int(rng.integers(0, 2**31))
+    )
+
+    for _, prow in chosen.iterrows():
+        pid = prow["payer_id"]
+        home = prow["payer_home_wilaya"]
+        # Prefer mobile_top_up favourites; fall back to any favourite / any merchant.
+        favs = favourites[pid]
+        fav_rows = [merchants_by_id[m] for m in favs if m in merchants_by_id]
+        candidate_rows = [r for r in fav_rows if r["merchant_category"] == "mobile_top_up"]
+        if not candidate_rows:
+            candidate_rows = fav_rows or [
+                merchants_by_id[str(rng.choice(merchant_ids))]
+            ]
+
+        n_bursts = int(rng.integers(
+            config.LEGIT_BURST_PER_PAYER_MIN,
+            config.LEGIT_BURST_PER_PAYER_MAX + 1,
+        ))
+        did, dos = payer_devices[pid][0]  # usual (primary) device
+
+        for _ in range(n_bursts):
+            burst_start = _random_time_in_period(rng, start_dt)
+            n_txs = int(rng.integers(
+                config.LEGIT_BURST_TXS_MIN,
+                config.LEGIT_BURST_TXS_MAX + 1,
+            ))
+            for i in range(n_txs):
+                mrow = candidate_rows[int(rng.integers(0, len(candidate_rows)))]
+                amt = round(float(rng.uniform(
+                    config.LEGIT_BURST_AMOUNT_MIN_DZD,
+                    config.LEGIT_BURST_AMOUNT_MAX_DZD,
+                )), 2)
+                # Space 10-120s apart so the whole burst sits inside ~10 min.
+                ts = burst_start + timedelta(seconds=int(rng.integers(10, 120)) * (i + 1))
+                lat, lng = _jittered_coords(rng, home)
+                rows.append(
+                    {
+                        "timestamp": ts,
+                        "amount_dzd": amt,
+                        "payer_id": pid,
+                        "payer_home_wilaya": home,
+                        "payer_account_age_days": int(prow["payer_account_age_days"]),
+                        "merchant_id": mrow["merchant_id"],
+                        "merchant_category": mrow["merchant_category"],
+                        "merchant_wilaya": mrow["merchant_wilaya"],
+                        "merchant_registration_date": mrow["merchant_registration_date"],
+                        "device_id": did,
+                        "device_os": dos,
+                        "tx_latitude": lat,
+                        "tx_longitude": lng,
+                        "is_fraud": 0,
+                        "fraud_scenario": "",
+                    }
+                )
     return pd.DataFrame(rows)
 
 
@@ -846,6 +1050,18 @@ def print_summary(df: pd.DataFrame, start_dt: datetime, wilaya_names: np.ndarray
     print(f"  median: {q[0.5]:>10,.1f}   p90: {q[0.9]:>10,.1f}   "
           f"p99: {q[0.99]:>10,.1f}   mean: {mean_amt:>10,.1f}")
 
+    print("\nRealism checks:")
+    legit_df = df[df["is_fraud"] == 0]
+    fraud_df = df[df["is_fraud"] == 1]
+    legit_local_rate = (legit_df["payer_home_wilaya"] == legit_df["merchant_wilaya"]).mean()
+    fraud_local_rate = (fraud_df["payer_home_wilaya"] == fraud_df["merchant_wilaya"]).mean()
+    print(f"  legit same-wilaya rate: {legit_local_rate:.2%}  (target 80-85%)")
+    print(f"  fraud same-wilaya rate: {fraud_local_rate:.2%}  (should be lower)")
+    print(f"  merchants per wilaya (min / median / max): "
+          f"{df['merchant_wilaya'].value_counts().min()} / "
+          f"{int(df['merchant_wilaya'].value_counts().median())} / "
+          f"{df['merchant_wilaya'].value_counts().max()}")
+
     print("\nTop 10 merchant wilayas (share of transactions vs ONS target):")
     wdf = pd.read_csv(config.WILAYA_WEIGHTS_CSV)
     target = dict(zip(wdf["wilaya"], wdf["share_of_registered_businesses_pct"]))
@@ -890,9 +1106,12 @@ def write_datasheet(df: pd.DataFrame, start_dt: datetime) -> None:
 
 - Rows: {len(df):,} transactions
 - Payers: {df['payer_id'].nunique():,} synthetic accounts
-- Merchants: {df['merchant_id'].nunique():,} synthetic merchants
+- Merchants: {df['merchant_id'].nunique():,} synthetic merchants (every wilaya
+  with at least one payer is guaranteed ≥{config.MIN_MERCHANTS_PER_PAYER_WILAYA}
+  merchants)
 - Window: {start_dt.date().isoformat()} to {(start_dt + timedelta(days=config.N_DAYS - 1)).date().isoformat()} ({config.N_DAYS} days)
 - Fraud rate: {fraud.mean():.4%} (target ~0.8%)
+- Legit same-wilaya rate: {(df.loc[df['is_fraud']==0, 'payer_home_wilaya'] == df.loc[df['is_fraud']==0, 'merchant_wilaya']).mean():.2%} (realism target 80-85%)
 
 Dates are abstract markers for day 1..90 of the period. They are not tied to
 any real-world Algerian QR payment traffic.
@@ -955,17 +1174,39 @@ Actual observed:
 
 {chr(10).join(f'- **{name}**: {scn_counts.get(name, 0)}' for name in ['burst', 'account_takeover', 'mule_merchant', 'tampered_qr', 'night_high_amount', 'social_engineering'])}
 
+Realism knobs that avoid trivially-separable scenarios:
+- `account_takeover`: ~{int(config.ATO_FRAC_KNOWN_MERCHANT * 100)}% of ATO
+  transactions use a merchant from the victim's favourites (a thief who
+  already knows what the owner usually buys).
+- `social_engineering`: ~{int(config.SOCIAL_FRAC_KNOWN_MERCHANT * 100)}% use
+  a favourite merchant and ~{int(config.SOCIAL_FRAC_LOCAL * 100)}% stay in
+  the victim's home wilaya — these scams often target businesses the victim
+  uses locally.
+These choices mean `is_new_merchant_for_payer` and `wilaya_mismatch` are NOT
+perfect proxies for fraud, so the rules + model have to combine signals.
+
 Plus 2% label noise: a few fraud rows are deliberately labelled `is_fraud=0`
 to simulate real-world labelling imperfection. The original `fraud_scenario`
 is kept with a `__label_noise` suffix so the audit can find them.
 
 ## 7. Legitimate look-alikes (to prevent the task from being too easy)
 
-- ~5% of payers travel to another wilaya for 3-7 days — produces legitimate
-  wilaya mismatches.
-- ~3% of payers change phone mid-period — new `device_id` with otherwise
-  normal behaviour.
-- Large legitimate purchases emerge naturally from the log-normal tail of
+- **Local bias.** Each payer has 3-5 favourite merchants, roughly 90% of them
+  in the payer's home wilaya (capped by the local pool). 90% of transactions
+  go to favourites; the 10% explore branch also boosts same-wilaya merchants
+  x{int(config.EXPLORE_LOCAL_BOOST)}. Observed legit same-wilaya rate is
+  reported in `src/generate_data.py`'s printed summary.
+- **Travellers.** ~5% of payers travel to another wilaya for 3-7 days —
+  produces legitimate wilaya mismatches.
+- **Phone changers.** ~3% of payers change phone mid-period — new `device_id`
+  with otherwise normal behaviour.
+- **Burst look-alikes.** ~{int(config.LEGIT_BURST_PAYER_RATE * 100)}% of
+  payers occasionally make
+  {config.LEGIT_BURST_TXS_MIN}-{config.LEGIT_BURST_TXS_MAX} small top-ups
+  ({int(config.LEGIT_BURST_AMOUNT_MIN_DZD)}-{int(config.LEGIT_BURST_AMOUNT_MAX_DZD)} DZD)
+  within 10 minutes from their usual device. This prevents the velocity-based
+  rule from trivially separating fraud from legit.
+- **Large legitimate purchases** emerge naturally from the log-normal tail of
   electronics and clothing.
 
 ## 8. Missingness
@@ -1023,7 +1264,16 @@ def main() -> None:
 
     print("[2/7] Generating payers and merchants ...")
     payers = _generate_payers(rng, wilaya_names, wilaya_weights)
-    merchants = _generate_merchants(rng, wilaya_names, wilaya_weights, start_dt)
+    merchants = _generate_merchants(
+        rng, wilaya_names, wilaya_weights, start_dt,
+        payer_wilayas=payers["payer_home_wilaya"].to_numpy(),
+    )
+    # Realism check: every wilaya with payers must have >=1 merchant.
+    missing = sorted(
+        set(payers["payer_home_wilaya"]) - set(merchants["merchant_wilaya"])
+    )
+    if missing:
+        raise RuntimeError(f"Wilayas with payers but no merchants: {missing}")
     payer_devices = _assign_devices(rng, payers)
     favourites = _pick_favourite_merchants(rng, payers, merchants)
     travellers = _pick_travellers(rng, payers, wilaya_names)
@@ -1034,7 +1284,12 @@ def main() -> None:
         rng, payers, merchants, payer_devices, favourites,
         travellers, phone_changers, start_dt,
     )
-    print(f"      legit rows: {len(legit):,}")
+    print(f"      legit rows (normal): {len(legit):,}")
+    legit_bursts = _generate_legit_bursts(
+        rng, payers, merchants, payer_devices, favourites, start_dt,
+    )
+    print(f"      legit rows (burst look-alikes): {len(legit_bursts):,}")
+    legit = pd.concat([legit, legit_bursts], ignore_index=True)
 
     print("[4/7] Computing payer medians for fraud scenarios ...")
     payer_medians = _compute_payer_medians(legit)
@@ -1043,7 +1298,7 @@ def main() -> None:
     frauds = pd.concat(
         [
             _generate_fraud_bursts(rng, payers, merchants, payer_medians, start_dt),
-            _generate_fraud_ato(rng, payers, merchants, payer_medians, wilaya_names, start_dt),
+            _generate_fraud_ato(rng, payers, merchants, payer_medians, wilaya_names, favourites, start_dt),
             _generate_fraud_mule_merchants(rng, payers, merchants, start_dt),
             _generate_fraud_tampered_qr(rng, payers, merchants, wilaya_names, start_dt),
             _generate_fraud_night(rng, payers, merchants, payer_medians, favourites, start_dt),

@@ -36,7 +36,7 @@
       "pr_auc": 0.9810868021392334,
       "best_iteration": 78,
       "xgb_best_score_aucpr": 0.9813040815490073,
-      "train_seconds": 4.895068699999683,
+      "train_seconds": 6.446132149001642,
       "missing_flags": [],
       "n_columns": 21
     },
@@ -45,7 +45,7 @@
       "pr_auc": 0.9822566963706083,
       "best_iteration": 122,
       "xgb_best_score_aucpr": 0.9822520181100451,
-      "train_seconds": 5.859136400002171,
+      "train_seconds": 9.061769798001478,
       "missing_flags": [
         "secs_since_prev_payer_tx_is_missing",
         "is_new_device_for_payer_is_missing",
@@ -59,7 +59,7 @@
   "chosen_variant": "median + missing flags",
   "pr_auc": 0.9822566963706083,
   "best_iteration": 122,
-  "train_seconds": 5.859136400002171,
+  "train_seconds": 9.061769798001478,
   "precision_at_recall": {
     "0.50": {
       "precision": 0.9950000047683716,

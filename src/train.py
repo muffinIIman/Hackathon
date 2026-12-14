@@ -18,12 +18,11 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
-from sklearn.impute import SimpleImputer
 from sklearn.metrics import average_precision_score
-from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
 from src import config
+from src.model_io import build_preprocessing, prepare_features, save_preprocessing
 from src.train_baseline import (
     OVERALL_RECALL_FOR_SCENARIOS,
     PRECISION_TARGET,
@@ -44,47 +43,6 @@ def _scale_pos_weight(y: np.ndarray) -> float:
     if pos == 0:
         raise RuntimeError("Training set has no fraud rows; scale_pos_weight is undefined.")
     return neg / pos
-
-
-def _as_train_categorical(train: pd.DataFrame, val: pd.DataFrame) -> None:
-    """merchant_category as a pandas category, levels taken from train only."""
-    levels = sorted(train["merchant_category"].astype(str).unique())
-    train["merchant_category"] = pd.Categorical(
-        train["merchant_category"].astype(str), categories=levels
-    )
-    val["merchant_category"] = pd.Categorical(
-        val["merchant_category"].astype(str), categories=levels
-    )
-    if val["merchant_category"].isna().any():
-        raise RuntimeError(
-            "Validation has a merchant_category that does not appear in training."
-        )
-
-
-def _prepare_frames(
-    train: pd.DataFrame, val: pd.DataFrame, *, impute: bool
-) -> tuple[pd.DataFrame, pd.DataFrame, list[str], list[str]]:
-    """Return model frames, the column order, and the missing-flag names.
-
-    Imputation is a train-fitted sklearn Pipeline. Flags are computed from the
-    pre-imputation NaNs, and only for columns that are missing somewhere in train.
-    """
-    numeric = list(config.FEATURE_COLUMNS)
-    train = train.copy()
-    val = val.copy()
-    flag_names: list[str] = []
-    if impute:
-        flag_names = [c for c in numeric if bool(train[c].isna().any())]
-        for col in flag_names:
-            name = f"{col}_is_missing"
-            train[name] = train[col].isna().astype(np.int8)
-            val[name] = val[col].isna().astype(np.int8)
-        imputer = Pipeline(steps=[("imputer", SimpleImputer(strategy="median"))])
-        train[numeric] = imputer.fit_transform(train[numeric])
-        val[numeric] = imputer.transform(val[numeric])
-    _as_train_categorical(train, val)
-    columns = numeric + [f"{c}_is_missing" for c in flag_names] + ["merchant_category"]
-    return train, val, columns, [f"{c}_is_missing" for c in flag_names]
 
 
 def _make_model(scale_pos_weight: float) -> XGBClassifier:
@@ -114,17 +72,19 @@ def _fit_variant(
     *,
     impute: bool,
 ) -> dict:
-    x_train, x_val, columns, flag_cols = _prepare_frames(train, val, impute=impute)
+    preprocess = build_preprocessing(train, impute=impute, model_version="")
+    x_train = prepare_features(train, preprocess)
+    x_val = prepare_features(val, preprocess)
     model = _make_model(scale_pos_weight)
     t0 = time.perf_counter()
     model.fit(
-        x_train[columns],
+        x_train,
         y_train,
-        eval_set=[(x_val[columns], y_val)],
+        eval_set=[(x_val, y_val)],
         verbose=False,
     )
     elapsed = time.perf_counter() - t0
-    scores = model.predict_proba(x_val[columns])[:, 1]
+    scores = model.predict_proba(x_val)[:, 1]
     pr_auc = float(average_precision_score(y_val, scores))
     best_iteration = int(model.best_iteration)
     print(
@@ -141,8 +101,9 @@ def _fit_variant(
         "best_iteration": best_iteration,
         "best_score": float(model.best_score),
         "train_seconds": elapsed,
-        "columns": columns,
-        "missing_flags": flag_cols,
+        "columns": list(preprocess["column_order"]),
+        "missing_flags": list(preprocess["missing_flag_columns"]),
+        "preprocess": preprocess,
         "x_val": x_val,
     }
 
@@ -265,6 +226,8 @@ def main() -> None:
 
     points = _operating_points(y_val, winner["scores"], val)
     version = f"xgb-v1-{date.today().isoformat()}"
+    winner["preprocess"]["model_version"] = version
+    save_preprocessing(winner["preprocess"])
 
     # sklearn 1.10 dropped `_estimator_type`; XGBoost 2.1 still reads it when saving.
     winner["model"]._estimator_type = "classifier"
@@ -336,6 +299,7 @@ def main() -> None:
     print(f"Chosen variant's rival ({loser['name']}) PR-AUC: {loser['pr_auc']:.4f}")
     print(f"model_version: {version}")
     print(f"Saved: {config.MODEL_JSON}")
+    print(f"Saved: {config.PREPROCESS_JSON}")
     print(f"Saved: {config.FEATURE_LIST_JSON}")
     print(f"Saved: {config.XGB_METRICS_JSON}")
     print(f"Saved: {config.MODEL_VERSION_TXT}")

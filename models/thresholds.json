@@ -1,22 +1,22 @@
 {
-  "block_threshold": 0.9667141437530518,
-  "review_threshold": 0.00552790705114603,
+  "block_threshold": 0.8764771223068237,
+  "review_threshold": 0.7193517088890076,
   "model_version": "xgb-v1-2026-12-14",
   "chosen_on": "validation days 61-75",
   "criteria": {
     "block_precision_min": 0.97,
     "block_rule": "lowest score threshold whose validation precision (score >= threshold) is at least 97%",
-    "block_precision_achieved": 0.9703264094955489,
-    "block_recall_achieved": 0.9058171745152355,
+    "block_precision_achieved": 0.971764705882353,
+    "block_recall_achieved": 0.9343891402714932,
     "review_recall_min": 0.95,
     "max_review_rate": 0.02,
-    "review_rule": "lowest score threshold with review+block recall at least 95% and a review band of at most 2% of validation payments; if both cannot be met, keep the workload cap",
+    "review_rule": "highest score threshold at which review+block recall is at least 95% (fewest payments flagged); if that review band exceeds 2% of validation payments, keep the 2% cap and report the recall reached",
     "review_recall_target_met": true,
-    "review_recall_achieved": 0.9944598337950139,
-    "review_count": 665,
-    "review_rate": 0.01999518912742799,
-    "combined_precision": 0.3582834331337325,
-    "legit_wrongly_flagged": 643,
-    "legit_wrongly_flagged_rate": 0.019545855245159133
+    "review_recall_achieved": 0.9502262443438914,
+    "review_count": 12,
+    "review_rate": 0.0003599496070550123,
+    "combined_precision": 0.9610983981693364,
+    "legit_wrongly_flagged": 17,
+    "legit_wrongly_flagged_rate": 0.0005167801556420234
   }
 }

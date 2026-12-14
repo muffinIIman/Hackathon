@@ -4,9 +4,9 @@ Scores come from the saved XGBoost model via ``load_model`` and
 ``prepare_features``. Days 76–90 are not scored.
 
 Block is the lowest score at which precision on validation is still at least
-97%. Review is the lowest score at which review+block recall is at least 95%,
-while the review band stays within 2% of validation payments. If those two
-cannot both be met, the 2% cap wins and the recall actually reached is reported.
+97%. Review is the highest score at which review+block recall is at least 95%
+(fewest payments flagged). If that review band is more than 2% of validation
+payments, the 2% cap wins and the recall actually reached is reported.
 
 Run (local CPU, project venv):
     python -m src.thresholds
@@ -71,8 +71,54 @@ def _choose_block(curve: dict[str, np.ndarray]) -> float:
     return float(curve["threshold"][ok].min())
 
 
+def _recall_at(curve: dict[str, np.ndarray], threshold: float, block_threshold: float) -> float:
+    """Recall of score >= threshold. A cutoff in a score gap matches the block recall."""
+    thresholds = curve["threshold"]
+    match = thresholds == threshold
+    if bool(match.any()):
+        return float(curve["recall"][match][0])
+    return float(curve["recall"][thresholds == block_threshold][0])
+
+
+def _band_count(curve: dict[str, np.ndarray], review_threshold: float, block_threshold: float) -> int:
+    """Payments with review_threshold <= score < block_threshold."""
+    thresholds = curve["threshold"]
+    n_block = int(curve["flagged"][thresholds == block_threshold][0])
+    match = thresholds == review_threshold
+    if bool(match.any()):
+        n_flagged = int(curve["flagged"][match][0])
+    else:
+        # Cutoff sits in a gap: the next observed score at or above it is the block.
+        idx = int(np.searchsorted(thresholds, review_threshold, side="left"))
+        n_flagged = int(curve["flagged"][idx]) if idx < len(thresholds) else 0
+    return n_flagged - n_block
+
+
+def _cap_review_threshold(
+    curve: dict[str, np.ndarray],
+    block_threshold: float,
+    n_payments: int,
+) -> float:
+    """Lowest cutoff whose review band is still within the 2% cap.
+
+    Spending the cap maximises recall once the 95% point does not fit.
+    If even the tightest observed band is over the cap, sit in the gap under
+    the block threshold so the review band stays empty.
+    """
+    thresholds = curve["threshold"]
+    below = thresholds < block_threshold
+    n_block = int(curve["flagged"][thresholds == block_threshold][0])
+    review_count = curve["flagged"][below] - n_block
+    cap = config.MAX_REVIEW_RATE_ON_VAL * n_payments
+    fits = review_count <= cap
+    if bool(fits.any()):
+        return float(thresholds[below][fits].min())
+    highest_below = float(thresholds[below].max())
+    return float(np.nextafter(highest_below, block_threshold))
+
+
 def _choose_review(curve: dict[str, np.ndarray], block_threshold: float, n_payments: int) -> tuple[float, bool]:
-    """Lowest review cutoff under the workload cap.
+    """Tightest review cutoff that reaches the recall target, else the 2% cap.
 
     Returns the threshold and whether review+block recall still reaches the target.
     """
@@ -83,27 +129,27 @@ def _choose_review(curve: dict[str, np.ndarray], block_threshold: float, n_payme
             "Every scored payment is at or above the block threshold, so there is "
             "no score left for a review band."
         )
-    n_block = int(curve["flagged"][thresholds == block_threshold][0])
-    review_count = curve["flagged"][below] - n_block
+    block_recall = float(curve["recall"][thresholds == block_threshold][0])
     cap = config.MAX_REVIEW_RATE_ON_VAL * n_payments
-    fits = review_count <= cap
-    if bool(fits.any()):
-        eligible = thresholds[below][fits]
-        review_threshold = float(eligible.min())
+    if block_recall >= REVIEW_RECALL_MIN:
+        # Block already catches the target. The fewest extra payments is an empty
+        # review band, just under the block cutoff.
+        review_threshold = float(np.nextafter(float(thresholds[below].max()), block_threshold))
     else:
-        # The smallest below-block tie is already over the cap. Sit in the gap
-        # under the block threshold so the review band stays empty.
-        highest_below = float(thresholds[below].max())
-        review_threshold = float(np.nextafter(highest_below, block_threshold))
+        hits = below & (curve["recall"] >= REVIEW_RECALL_MIN)
+        if bool(hits.any()):
+            candidate = float(thresholds[hits].max())
+            if _band_count(curve, candidate, block_threshold) <= cap:
+                review_threshold = candidate
+            else:
+                review_threshold = _cap_review_threshold(curve, block_threshold, n_payments)
+        else:
+            review_threshold = _cap_review_threshold(curve, block_threshold, n_payments)
     if not review_threshold < block_threshold:
         raise RuntimeError(
             f"Review threshold {review_threshold} is not below block threshold {block_threshold}."
         )
-    recall_idx = int(np.flatnonzero(thresholds == review_threshold)[0]) if review_threshold in thresholds else None
-    if recall_idx is None:
-        achieved = float(curve["recall"][thresholds == block_threshold][0])
-    else:
-        achieved = float(curve["recall"][recall_idx])
+    achieved = _recall_at(curve, review_threshold, block_threshold)
     return review_threshold, achieved >= REVIEW_RECALL_MIN
 
 
@@ -230,10 +276,10 @@ def main() -> None:
         "review_recall_min": REVIEW_RECALL_MIN,
         "max_review_rate": config.MAX_REVIEW_RATE_ON_VAL,
         "review_rule": (
-            "lowest score threshold with review+block recall at least "
-            f"{REVIEW_RECALL_MIN:.0%} and a review band of at most "
-            f"{config.MAX_REVIEW_RATE_ON_VAL:.0%} of validation payments; "
-            "if both cannot be met, keep the workload cap"
+            "highest score threshold at which review+block recall is at least "
+            f"{REVIEW_RECALL_MIN:.0%} (fewest payments flagged); if that review "
+            f"band exceeds {config.MAX_REVIEW_RATE_ON_VAL:.0%} of validation "
+            "payments, keep the 2% cap and report the recall reached"
         ),
         "review_recall_target_met": recall_target_met,
         "review_recall_achieved": combined_recall,

@@ -1,6 +1,6 @@
 """Synthetic QR-payment transaction generator (Phase 1 of the brief).
 
-Produces `data/raw/transactions.csv` with ~180k rows over 90 days, ~0.8% fraud
+Produces `data/raw/transactions.csv` with ~500k rows over 90 days, ~0.8% fraud
 across 6 scenarios plus legitimate look-alikes, informative missingness, and 2%
 label noise. Every payment goes to a merchant already registered on that date,
 and two payments by the same payer are at least 5 seconds apart. The 2% label
@@ -132,7 +132,7 @@ def _generate_payers(
     account_age_days = rng.integers(low=30, high=3_000, size=n)
     # Per-payer typical log-amount centre (adds personal variance on top of category).
     personal_log_bias = rng.normal(0.0, 0.25, size=n)
-    # Per-payer base daily rate (mean ≈ 0.4 tx/day → ~180k over 5000 payers × 90 days).
+    # Per-payer base daily rate (mean ≈ 0.4 tx/day → ~430k over 12_000 payers × 90 days).
     base_lambda = rng.gamma(shape=2.0, scale=0.2, size=n)
     # Each payer has 1 or 2 usual devices (10% have 2).
     n_devices = np.where(rng.random(n) < 0.10, 2, 1)
@@ -573,7 +573,7 @@ def _generate_fraud_bursts(
     merchants_by_id = {
         row["merchant_id"]: row for _, row in merchants.iterrows()
     }
-    n_bursts = 55  # 55 bursts × ~6 txs ≈ 330 fraud txs
+    n_bursts = 132  # 2.4× the v1 count of 55; ~6 txs each ≈ 800 fraud txs
     for b_i in range(n_bursts):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
@@ -633,7 +633,7 @@ def _generate_fraud_ato(
     merchant_ids = merchants["merchant_id"].to_numpy()
     reg_ordinals = _registration_ordinals(merchants)
     reg_by_id = _registration_lookup(merchants)
-    n = 240
+    n = 576  # 2.4× the v1 count of 240
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
@@ -722,7 +722,7 @@ def _generate_fraud_mule_merchants(
     test_mules = _draw(test_pool, per)
     used |= set(test_mules["merchant_id"])
     rest = cand[~cand["merchant_id"].isin(used)]
-    n_rest = min(12 - 2 * per, len(rest))
+    n_rest = min(29 - 2 * per, len(rest))  # 29 = 2.4× the v1 mule budget of 12
     rest_mules = _draw(rest, n_rest) if n_rest else rest.iloc[0:0]
 
     slots: list[tuple] = (
@@ -806,7 +806,7 @@ def _generate_fraud_tampered_qr(
     young_mask = reg_ordinals >= (start_dt - timedelta(days=60)).toordinal()
     if not young_mask.any():
         young_mask = np.ones(len(merchants), dtype=bool)
-    n = 240
+    n = 576  # 2.4× the v1 count of 240
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
@@ -929,7 +929,7 @@ def _generate_fraud_night(
     merchant_wilayas = merchants["merchant_wilaya"].to_numpy()
     reg_ordinals = _registration_ordinals(merchants)
     history = _payer_merchant_history(legit)
-    n = 240
+    n = 576  # 2.4× the v1 count of 240
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
@@ -1036,7 +1036,7 @@ def _generate_fraud_social(
     merchant_wilayas_arr = merchants["merchant_wilaya"].to_numpy()
     reg_ordinals = _registration_ordinals(merchants)
     reg_by_id = _registration_lookup(merchants)
-    n = 220
+    n = 528  # 2.4× the v1 count of 220
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
@@ -1342,6 +1342,7 @@ def write_datasheet(df: pd.DataFrame, start_dt: datetime) -> None:
 ## 1. Scope
 
 - Rows: {len(df):,} transactions
+- v1 of this dataset was 208,035 rows (git tag `v1-baseline-dataset`). This file is v2.
 - Payers: {df['payer_id'].nunique():,} synthetic accounts
 - Merchants: {df['merchant_id'].nunique():,} synthetic merchants (every wilaya
   with at least one payer is guaranteed ≥{config.MIN_MERCHANTS_PER_PAYER_WILAYA}

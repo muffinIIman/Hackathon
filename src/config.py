@@ -56,10 +56,10 @@ TEST_DAYS: tuple[int, int] = (76, 90)
 # ---------------------------------------------------------------------------
 # Synthetic generator parameters (brief Phase 1)
 # ---------------------------------------------------------------------------
-N_PAYERS: int = 5_000
-N_MERCHANTS: int = 1_500               # bumped from 400 so every payer-wilaya has local options
+N_PAYERS: int = 12_000                 # v2: 2.4× the v1 population of 5_000
+N_MERCHANTS: int = 3_600               # v2: 2.4× the v1 pool of 1_500
 MIN_MERCHANTS_PER_PAYER_WILAYA: int = 2
-TARGET_N_TRANSACTIONS: int = 180_000   # inside the 150k-200k band
+TARGET_N_TRANSACTIONS: int = 430_000   # v2: ~0.4 tx/payer/day × 12_000 × 90 days
 FRAUD_RATE: float = 0.008              # ~0.8%
 LABEL_NOISE_RATE: float = 0.02         # 2% of fraud labels flipped to 0
 
@@ -83,12 +83,12 @@ NIGHT_FRAC_LOCAL: float = 0.40             # night_high_amount: 40% at a home-wi
 NIGHT_UNKNOWN_LOCAL_RATE: float = 0.26
 
 # Before the 2% label flip, every scenario places at least this many fraud rows
-# in validation and the same number in test (15-day windows). 50 leaves margin
-# above the 40 labelled-fraud target after noise. Bursts are 5-8 payments, so
-# 12 bursts/window is at least 60 rows. Mule spikes hit 40-61 payers each.
-MIN_FRAUD_ROWS_PER_EVAL_PERIOD: int = 50
-FRAUD_BURSTS_PER_EVAL_PERIOD: int = 12
-MULE_SPIKES_PER_EVAL_PERIOD: int = 2
+# in validation and the same number in test (15-day windows). v2 scales the v1
+# reservations by 2.4 so the fraud rate stays ~0.8–0.9% on the larger population.
+# Bursts are 5-8 payments. Mule spikes hit 40-61 payers each.
+MIN_FRAUD_ROWS_PER_EVAL_PERIOD: int = 120
+FRAUD_BURSTS_PER_EVAL_PERIOD: int = 29
+MULE_SPIKES_PER_EVAL_PERIOD: int = 5
 
 # Legit burst look-alikes: ~1% of payers occasionally make 3-6 small top-ups
 # within 10 min from their usual device.

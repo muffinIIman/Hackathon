@@ -9,14 +9,15 @@
 
 ## 1. Scope
 
-- Rows: 208,035 transactions
-- Payers: 4,994 synthetic accounts
-- Merchants: 1,500 synthetic merchants (every wilaya
+- Rows: 490,813 transactions
+- v1 of this dataset was 208,035 rows (git tag `v1-baseline-dataset`). This file is v2.
+- Payers: 11,980 synthetic accounts
+- Merchants: 3,599 synthetic merchants (every wilaya
   with at least one payer is guaranteed ≥2
   merchants)
 - Window: 2026-09-15 to 2026-12-13 (90 days)
-- Fraud rate: 0.8825% (target ~0.8%)
-- Legit same-wilaya rate: 83.87% (realism target 80-85%)
+- Fraud rate: 0.9134% (target ~0.8%)
+- Legit same-wilaya rate: 83.58% (realism target 80-85%)
 
 Dates are abstract markers for day 1..90 of the period. They are not tied to
 any real-world Algerian QR payment traffic.
@@ -63,10 +64,10 @@ the mean ≈ 900 DZD. Electronics and clothing carry a long tail toward
 ~8,000-13,000 DZD.
 
 Actual observed:
-- Median: 649.4 DZD
-- p90: 2,228.9 DZD
-- p99: 9,842.3 DZD
-- Mean: 1,198.7 DZD
+- Median: 652.2 DZD
+- p90: 2,190.6 DZD
+- p99: 10,298.9 DZD
+- Mean: 1,204.6 DZD
 
 ## 5. Seasonality and weekly pattern
 
@@ -77,12 +78,12 @@ Actual observed:
 
 ## 6. Fraud scenarios (observed counts, before label noise flipping)
 
-- **burst**: 352
-- **account_takeover**: 240
-- **mule_merchant**: 581
-- **tampered_qr**: 240
-- **night_high_amount**: 240
-- **social_engineering**: 220
+- **burst**: 861
+- **account_takeover**: 576
+- **mule_merchant**: 1457
+- **tampered_qr**: 576
+- **night_high_amount**: 576
+- **social_engineering**: 528
 
 Realism knobs that avoid trivially-separable scenarios:
 - `account_takeover`: ~30% of ATO
@@ -96,10 +97,10 @@ Realism knobs that avoid trivially-separable scenarios:
   merchant the payer has already used, and ~40%
   pay a merchant in the payer's home wilaya. The rest stay unusual.
 - Eval coverage: each single-payment scenario reserves
-  50 rows for days 61-75
+  120 rows for days 61-75
   and the same number for days 76-90
-  (before the 2% label flip). Bursts reserve 12
-  bursts per window; mule merchants reserve 2
+  (before the 2% label flip). Bursts reserve 29
+  bursts per window; mule merchants reserve 5
   spikes per window. This keeps every scenario populated in validation and test.
 These choices mean `is_new_merchant_for_payer` and `wilaya_mismatch` are NOT
 perfect proxies for fraud, so the rules + model have to combine signals.
@@ -151,10 +152,10 @@ checks. The label flip (about 2% of fraud rows, `is_fraud=0`) is kept.
 
 | Column | % missing (observed) | Design intent |
 |---|---|---|
-| `device_id` | 3.03% | ~3% legit / ~5% fraud (informative). |
-| `device_os` | 3.03% | Follows `device_id`. |
-| `tx_latitude` | 8.05% | ~8% legit / ~12% fraud (informative). |
-| `tx_longitude` | 8.05% | Follows `tx_latitude`. |
+| `device_id` | 3.01% | ~3% legit / ~5% fraud (informative). |
+| `device_os` | 3.01% | Follows `device_id`. |
+| `tx_latitude` | 8.03% | ~8% legit / ~12% fraud (informative). |
+| `tx_longitude` | 8.03% | Follows `tx_latitude`. |
 
 No other column is missing by design. The audit step
 ([`src/audit.py`](../src/audit.py)) will verify this on the CSV.

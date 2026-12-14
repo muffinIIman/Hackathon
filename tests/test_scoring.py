@@ -60,8 +60,8 @@ def val_frame(raw_through_val: pd.DataFrame) -> pd.DataFrame:
     return merged
 
 
-def _burst_payment() -> tuple[dict, pd.DataFrame]:
-    """Six small payments in 10 minutes. The last one uses a new device."""
+def _burst_payment(device_id: str = "D_NEW") -> tuple[dict, pd.DataFrame]:
+    """Six small payments in 10 minutes. History uses the usual device."""
     when = pd.Timestamp("2026-11-20 12:00:00")
     rows = []
     for minutes_ago in (8, 6, 4, 2, 1):
@@ -85,7 +85,7 @@ def _burst_payment() -> tuple[dict, pd.DataFrame]:
         "merchant_category": "grocery",
         "merchant_wilaya": "Oran",
         "merchant_registration_date": "2020-01-01",
-        "device_id": "D_NEW",
+        "device_id": device_id,
         "tx_latitude": 35.70,
         "tx_longitude": -0.63,
     }
@@ -119,10 +119,19 @@ def test_score_payment_returns_a_valid_dict() -> None:
 
 
 def test_burst_from_a_new_device_is_at_least_review() -> None:
-    payment, history = _burst_payment()
+    payment, history = _burst_payment("D_NEW")
     result = score_payment(payment, history)
     assert result["decision"] in ("review", "block")
-    assert any(rule["name"] == "BURST" for rule in result["rules_fired"])
+    burst = [rule for rule in result["rules_fired"] if rule["name"] == "BURST"]
+    assert len(burst) == 1
+    # The rule text stays in the reasons even when the model already flagged it.
+    assert burst[0]["text"] in result["reasons"]
+
+
+def test_burst_from_the_usual_device_does_not_fire() -> None:
+    payment, history = _burst_payment("D_OLD")
+    result = score_payment(payment, history)
+    assert all(rule["name"] != "BURST" for rule in result["rules_fired"])
 
 
 def test_regular_payment_is_approved(raw_through_val: pd.DataFrame, val_frame: pd.DataFrame) -> None:

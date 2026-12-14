@@ -122,6 +122,8 @@ TREND_END_MULTIPLIER: float = 1.15        # linear growth from day 1 to day 90
 BURST_WINDOW_MIN: int = 10
 BURST_MIN_TXS: int = 5          # TOTAL payments in the window including the current tx
 ATO_AMOUNT_MULT: float = 5.0
+# Validation grid on days 61–75: age in {7, 14} × new payers in {20, 30, 40}.
+# Every tighter cell dropped fraud this rule catches on payments the model approved.
 YOUNG_MERCHANT_MAX_AGE_DAYS: int = 14
 YOUNG_MERCHANT_MIN_NEW_PAYERS_24H: int = 20
 HARD_BLOCK_AMOUNT_DZD: float = 20_000.0   # dropped from 50k to be sensitive enough to measure

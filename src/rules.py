@@ -60,18 +60,16 @@ def _get_feat(features: dict, key: str, default=0.0) -> float:
 
 
 def _check_burst(payment: dict, features: dict) -> RuleOutcome:
-    # NOTE: `payer_cnt_10min` counts strictly-past payments; the brief's
-    # "5+ payments in 10 min" includes the current payment, so the threshold is
-    # ``BURST_MIN_TXS - 1`` prior payments. The brief's additional "new device"
-    # clause is intentionally dropped here because the 2nd..Nth payment of a
-    # burst from the same new device has ``is_new_device_for_payer == 0`` and
-    # that AND-combination never fires.
+    # `payer_cnt_10min` counts strictly-past payments. The guide's "5+ payments
+    # in 10 min" includes the current one, so the count threshold is
+    # BURST_MIN_TXS - 1. The current payment must also be from a new device.
     cnt = _get_feat(features, "payer_cnt_10min")
-    if cnt >= (config.BURST_MIN_TXS - 1):
+    is_new_device = _get_feat(features, "is_new_device_for_payer")
+    if cnt >= (config.BURST_MIN_TXS - 1) and is_new_device == 1.0:
         return RuleOutcome(
             True,
             f"{int(cnt) + 1} payments in the last "
-            f"{config.BURST_WINDOW_MIN} minutes from this payer",
+            f"{config.BURST_WINDOW_MIN} minutes from a new device",
         )
     return RuleOutcome(False, "")
 
@@ -129,7 +127,7 @@ def _check_hard_block(payment: dict, features: dict) -> RuleOutcome:
 RULES: dict[str, Rule] = {
     "BURST": Rule(
         "BURST", "review",
-        f">= {config.BURST_MIN_TXS} payments in {config.BURST_WINDOW_MIN} min from this payer",
+        f">= {config.BURST_MIN_TXS} payments in {config.BURST_WINDOW_MIN} min from a new device",
         _check_burst,
     ),
     "ATO": Rule(
@@ -199,7 +197,10 @@ def apply_rules_vectorized(
     """Return a DataFrame with one boolean column per rule ("<RULE>_fired")."""
     out = pd.DataFrame(index=features.index)
     is_new = features["is_new_device_for_payer"]
-    out["BURST_fired"] = features["payer_cnt_10min"] >= (config.BURST_MIN_TXS - 1)
+    out["BURST_fired"] = (
+        (features["payer_cnt_10min"] >= (config.BURST_MIN_TXS - 1))
+        & (is_new == 1)
+    )
     out["ATO_fired"] = (
         (is_new == 1)
         & (features["wilaya_mismatch"] == 1)

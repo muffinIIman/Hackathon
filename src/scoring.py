@@ -214,6 +214,8 @@ def score_payment(payment: dict, history: pd.DataFrame) -> dict[str, Any]:
     rules_fired = apply_rules(payment, features)
     rule_decisions = [row["severity"] for row in rules_fired]
     decision = _most_severe([model_decision, *rule_decisions])
+    # Every fired rule's text stays in the reasons, including when the model
+    # has already sent the payment to review or block.
     reasons = _feature_reasons(features) + [row["text"] for row in rules_fired]
 
     return {

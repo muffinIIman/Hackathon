@@ -19,19 +19,28 @@ st.set_page_config(
     layout="wide",
 )
 
-from app.common import page_header, synthetic_banner
+from app.common import console_header, section_title
 from src.db import list_log_rows
 
 _RULES = ("BURST", "ATO", "YOUNG_MERCHANT_SPIKE", "HARD_BLOCK")
+_DECISION_STYLE = {
+    "approve": "background-color: #14532D; color: #86EFAC; font-weight: 700",
+    "review": "background-color: #78350F; color: #FCD34D; font-weight: 700",
+    "block": "background-color: #7F1D1D; color: #FCA5A5; font-weight: 700",
+}
 
 
 def _rule_names(rules_fired: list) -> str:
     return ", ".join(rule["name"] for rule in rules_fired)
 
 
+def _paint_decision(value: str) -> str:
+    return _DECISION_STYLE.get(value, "")
+
+
 def render() -> None:
-    page_header("Decision log", "log")
-    synthetic_banner()
+    console_header()
+    section_title("Decision log")
     rows = list_log_rows()
     frame = pd.DataFrame(
         [
@@ -58,15 +67,16 @@ def render() -> None:
         st.info("The decision log is empty. Score a payment or run the seed.")
         return
 
-    decision = st.selectbox("Decision", ["All", "approve", "review", "block"])
-    payer = st.text_input("Payer")
-    rule = st.selectbox("Rule fired", ["All", *_RULES])
-    disposition = st.selectbox(
+    filters = st.columns([1, 1.2, 1.3, 1.2, 0.8, 1])
+    decision = filters[0].selectbox("Decision", ["All", "approve", "review", "block"])
+    payer = filters[1].text_input("Payer")
+    rule = filters[2].selectbox("Rule fired", ["All", *_RULES])
+    disposition = filters[3].selectbox(
         "Disposition",
         ["All", "none", "confirmed_fraud", "legitimate", "escalated"],
     )
-    only_day = st.checkbox("Only one day")
-    day = st.date_input("Date")
+    only_day = filters[4].checkbox("One day")
+    day = filters[5].date_input("Date")
 
     view = frame
     if decision != "All":
@@ -83,7 +93,9 @@ def render() -> None:
         view = view.loc[view["date"] == day.isoformat()]
 
     st.caption(f"{len(view):,} payments")
-    st.dataframe(view, hide_index=True)
+    pd.set_option("styler.render.max_elements", max(int(view.size), 1))
+    styled = view.style.map(_paint_decision, subset=["decision"])
+    st.dataframe(styled, hide_index=True, height=560)
     st.download_button(
         "Download CSV",
         data=view.to_csv(index=False).encode("utf-8"),

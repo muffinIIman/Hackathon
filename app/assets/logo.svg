@@ -1,11 +1,5 @@
 <svg width="64" height="64" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#1f3a5f"/>
-  <rect x="12" y="12" width="12" height="12" fill="#ffffff"/>
-  <rect x="28" y="12" width="8" height="8" fill="#ffffff"/>
-  <rect x="40" y="12" width="12" height="12" fill="#ffffff"/>
-  <rect x="12" y="28" width="8" height="8" fill="#ffffff"/>
-  <rect x="24" y="24" width="16" height="16" fill="#7eb6ff"/>
-  <rect x="44" y="28" width="8" height="8" fill="#ffffff"/>
-  <rect x="12" y="40" width="12" height="12" fill="#ffffff"/>
-  <rect x="40" y="40" width="12" height="12" fill="#ffffff"/>
+  <path d="M32 4 L56 14 V34 C56 48 45 57 32 61 C19 57 8 48 8 34 V14 Z" fill="#14B8A6"/>
+  <path d="M32 12 L48 19 V33 C48 44 41 51 32 54 C23 51 16 44 16 33 V19 Z" fill="#0F172A"/>
+  <path d="M32 22 L39 35 H34 L36 46 L24 32 H29 Z" fill="#14B8A6"/>
 </svg>

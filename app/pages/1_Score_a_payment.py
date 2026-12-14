@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import uuid
 from datetime import timedelta
+from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,62 +25,83 @@ st.set_page_config(
 from app.common import (
     choose_coordinates,
     choose_device,
-    decision_badge,
+    console_header,
     history_before,
     merchant_fields,
-    page_header,
     payer_home,
-    runtime,
-    synthetic_banner,
+    payer_snapshot,
+    section_title,
+    show_decision,
 )
 from src.db import log_decision
 from src.scoring import score_payment
 
 
-def _show_result(result: dict) -> None:
-    decision_badge(result["decision"])
-    st.metric("Score", f"{result['score']:.6f}")
-    st.write(f"Model decision: **{result['model_decision']}**")
-    st.write(f"Scored in {result['latency_ms']:.1f} ms")
-    st.subheader("Rules fired")
-    if result["rules_fired"]:
-        for rule in result["rules_fired"]:
-            st.write(f"**{rule['name']}** ({rule['severity']}): {rule['text']}")
-    else:
-        st.write("No rule fired.")
-    st.subheader("Reasons")
-    if result["reasons"]:
-        for text in result["reasons"]:
-            st.write(f"- {text}")
-    else:
-        st.write("No plain-language reason for this payment.")
+def _profile_card(bundle: dict, payer_id: str, before: pd.Timestamp, fallback_home: str | None) -> None:
+    with st.container(border=True):
+        section_title("Payer profile")
+        if not payer_id:
+            st.caption("Choose a payer to load their profile.")
+            return
+        snap = payer_snapshot(bundle, payer_id, before)
+        home = escape(str(snap["home"] or fallback_home or "—"))
+        median = "—" if snap["median_amount"] is None else f"{snap['median_amount']:,.0f} DZD"
+        usual = escape(str(snap["usual_device"] or "—"))
+        st.markdown(
+            '<div class="profile-grid">'
+            f'<div class="fact"><span>Home wilaya</span><strong>{home}</strong></div>'
+            f'<div class="fact"><span>Usual amount</span><strong>{escape(median)}</strong></div>'
+            f'<div class="fact"><span>Usual phone</span><strong>{usual}</strong></div>'
+            f'<div class="fact"><span>Past payments</span><strong>{snap["n_payments"]:,}</strong></div>'
+            f'<div class="fact"><span>Shops used</span><strong>{snap["n_shops"]:,}</strong></div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption("Last 10 payments before the chosen time.")
+        if snap["recent"].empty:
+            st.caption("No earlier payment for this payer.")
+        else:
+            st.dataframe(
+                snap["recent"],
+                hide_index=True,
+                column_config={
+                    "date": "Date",
+                    "amount": st.column_config.NumberColumn("Amount (DZD)", format="%.0f"),
+                    "merchant": "Merchant",
+                    "category": "Category",
+                },
+            )
 
 
 def render() -> None:
-    page_header("Score a payment", "score")
-    synthetic_banner()
-    bundle = runtime()
+    bundle = console_header()
+    section_title("Score a payment")
     default_when = bundle["last_ts"].to_pydatetime() + timedelta(minutes=1)
-
-    with st.form("score_form"):
-        amount = st.number_input("Amount (DZD)", min_value=0.0, value=500.0, step=50.0)
-        payer_choice = st.selectbox("Payer", ["Type a payer id", *bundle["payers"]])
-        typed_payer = st.text_input("Payer id", value="")
-        typed_home = st.selectbox("Home wilaya for a new payer", bundle["wilayas"])
-        merchant_id = st.selectbox("Merchant", bundle["merchants"])
-        when = st.datetime_input("Timestamp", value=default_when)
-        device_choice = st.radio("Device", ["usual", "new", "missing"], horizontal=True)
-        location_choice = st.radio(
-            "Location",
-            ["home wilaya", "other wilaya", "missing"],
-            horizontal=True,
-        )
-        submitted = st.form_submit_button("Score payment")
-
-    if not submitted:
-        if "last_score" in st.session_state:
-            _show_result(st.session_state["last_score"])
-        return
+    left, right = st.columns([1.05, 1])
+    with left:
+        with st.container(border=True):
+            amount_col, payer_col = st.columns(2)
+            amount = amount_col.number_input("Amount (DZD)", min_value=0.0, value=500.0, step=50.0)
+            payer_choice = payer_col.selectbox(
+                "Payer",
+                ["Type a payer id", *bundle["payers"]],
+                index=1 if bundle["payers"] else 0,
+            )
+            typed_payer = ""
+            typed_home = bundle["wilayas"][0]
+            if payer_choice == "Type a payer id":
+                typed_payer = st.text_input("Payer id", value="")
+                typed_home = st.selectbox("Home wilaya for a new payer", bundle["wilayas"])
+            merchant_col, when_col = st.columns(2)
+            merchant_id = merchant_col.selectbox("Merchant", bundle["merchants"])
+            when = when_col.datetime_input("Timestamp", value=default_when)
+            device_choice = st.radio("Device", ["usual", "new", "missing"], horizontal=True)
+            location_choice = st.radio(
+                "Location",
+                ["home wilaya", "other wilaya", "missing"],
+                horizontal=True,
+            )
+            submitted = st.button("Score payment", type="primary")
 
     if payer_choice == "Type a payer id":
         payer_id = typed_payer.strip()
@@ -87,42 +109,50 @@ def render() -> None:
     else:
         payer_id = payer_choice
         home = payer_home(bundle, payer_id) or typed_home
-    if not payer_id:
-        st.error("Enter a payer id.")
-        return
-    if amount <= 0:
-        st.error("Amount must be greater than 0.")
-        return
+    with right:
+        _profile_card(bundle, payer_id, pd.Timestamp(when), home)
 
-    category, merchant_wilaya, registered = merchant_fields(bundle, merchant_id)
-    stamp = pd.Timestamp(when)
-    payment = {
-        "transaction_id": "T" + uuid.uuid4().hex[:16].upper(),
-        "timestamp": stamp,
-        "amount_dzd": float(amount),
-        "payer_id": payer_id,
-        "payer_home_wilaya": home,
-        "merchant_id": merchant_id,
-        "merchant_category": category,
-        "merchant_wilaya": merchant_wilaya,
-        "merchant_registration_date": registered,
-    }
-    device = choose_device(bundle, payer_id, device_choice)
-    if device is not None:
-        payment["device_id"] = device
-    coords = choose_coordinates(home, location_choice)
-    if coords is not None:
-        payment["tx_latitude"], payment["tx_longitude"] = coords
+    if submitted:
+        if not payer_id:
+            st.error("Enter a payer id.")
+        elif amount <= 0:
+            st.error("Amount must be greater than 0.")
+        else:
+            category, merchant_wilaya, registered = merchant_fields(bundle, merchant_id)
+            stamp = pd.Timestamp(when)
+            payment = {
+                "transaction_id": "T" + uuid.uuid4().hex[:16].upper(),
+                "timestamp": stamp,
+                "amount_dzd": float(amount),
+                "payer_id": payer_id,
+                "payer_home_wilaya": home,
+                "merchant_id": merchant_id,
+                "merchant_category": category,
+                "merchant_wilaya": merchant_wilaya,
+                "merchant_registration_date": registered,
+            }
+            device = choose_device(bundle, payer_id, device_choice)
+            if device is not None:
+                payment["device_id"] = device
+            coords = choose_coordinates(home, location_choice)
+            if coords is not None:
+                payment["tx_latitude"], payment["tx_longitude"] = coords
+            history = history_before(bundle, payer_id, merchant_id, stamp)
+            result = score_payment(payment, history)
+            log_decision(result, payment)
+            st.session_state["last_score"] = result
+            st.session_state["last_score_note"] = (
+                f"{amount:,.0f} DZD · {payer_id} · {merchant_id} · "
+                f"{len(history):,} earlier payments · {result['transaction_id']}"
+            )
 
-    history = history_before(bundle, payer_id, merchant_id, stamp)
-    result = score_payment(payment, history)
-    log_decision(result, payment)
-    st.session_state["last_score"] = result
-    st.caption(
-        f"History used: {len(history):,} earlier payments for this payer or merchant. "
-        f"Logged {result['transaction_id']}."
-    )
-    _show_result(result)
+    if "last_score" not in st.session_state:
+        return
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        section_title("Result")
+        st.caption(st.session_state.get("last_score_note", ""))
+        show_decision(st.session_state["last_score"])
 
 
 render()

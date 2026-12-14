@@ -1,0 +1,28 @@
+---
+description: Data, leakage and cleaning rules for the QR fraud project
+alwaysApply: true
+---
+# Project: C1 Instant QR Payment Fraud Detection (BankTech AI Hackathon)
+
+## Data
+- All transaction data is SYNTHETIC (src/generate_data.py, seed 42). Never claim it is real or representative of Algeria.
+- Calibration sources: data/reference/calibration.md and data/reference/wilaya_weights.csv. Cite them in data/DATASHEET.md.
+- Never use real customer or personal data. Never commit API keys.
+
+## Split & leakage
+- Split by TIME: days 1-60 train, 61-75 validation (thresholds), 76-90 test. Never random split.
+- Behavioural features (velocity counts, new device, new merchant for payer, distance from home, amount / payer median) use PAST data only.
+- `is_fraud` and `fraud_scenario` are never input features.
+- Fit every imputer, scaler and encoder on train only, inside a scikit-learn Pipeline.
+- No backward-fill on time-ordered data.
+
+## Cleaning: audit first
+1. Report per column: dtype, missing count/%, skewness, unique count, and whether missingness relates to the target.
+2. Numeric symmetric: mean / KNN. Numeric skewed: median. Categorical: "Unknown" (if informative) or mode (if tiny and random). Text: "[MISSING]". Missing target: drop the row.
+3. Add `<col>_is_missing` flags where missingness may carry signal.
+4. Output a summary table (column, strategy, reason) BEFORE writing the pipeline.
+5. LightGBM handles NaN natively: test whether imputation actually improves validation score.
+
+## Evaluation
+- Report precision, recall and the PR curve; fraud is the minority class.
+- Report flagged-for-review separately from confirmed fraud. Label simulated dispositions as simulated.

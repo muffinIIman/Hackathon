@@ -1,0 +1,15 @@
+# Core data stack
+numpy>=1.26,<3
+pandas>=2.1,<3
+
+# Modelling (Phases 5-7). Coaches require XGBoost (not LightGBM).
+scikit-learn>=1.4,<2
+xgboost>=2.0,<3
+shap>=0.44,<1
+
+# App (Phase 9)
+streamlit>=1.33,<2
+plotly>=5.20,<7
+
+# Tests (Phase 11)
+pytest>=8,<9

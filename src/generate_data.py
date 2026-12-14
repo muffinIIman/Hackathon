@@ -1,0 +1,1090 @@
+"""Synthetic QR-payment transaction generator (Phase 1 of the brief).
+
+Produces `data/raw/transactions.csv` with ~180k rows over 90 days, ~0.8% fraud
+across 6 scenarios plus legitimate look-alikes, informative missingness, and 2%
+label noise.
+
+All settings are seeded (``src.config.SEED``) so the run is reproducible.
+Calibration sources are cited in ``data/reference/calibration.md`` and
+``data/reference/wilaya_weights.csv``.
+
+Everything the dataset contains is SYNTHETIC. Nothing here should be presented
+as real customer data or as statistically representative of Algeria.
+
+Run:
+    python -m src.generate_data
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src import config
+from src.wilaya_data import WILAYA_CENTROIDS
+
+
+# ---------------------------------------------------------------------------
+# Merchant categories: shares of the merchant pool + log-normal amount params.
+# Trade/retail dominates (calibration: trade = 47.91% of businesses).
+# Amount params chosen to give an overall median ~700 DZD / mean ~900 DZD for
+# everyday categories, with a long tail in electronics/clothing (~8-13k DZD).
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class CategorySpec:
+    share: float            # share of the 400 merchants in this category
+    amount_mu: float        # log-normal mean of log(amount)
+    amount_sigma: float     # log-normal std of log(amount)
+    typical_tx_weight: float  # relative likelihood of being chosen as a tx target
+
+
+CATEGORIES: dict[str, CategorySpec] = {
+    "grocery":          CategorySpec(0.28, math.log(500),  0.70, 1.30),
+    "mobile_top_up":    CategorySpec(0.15, math.log(500),  0.45, 1.40),
+    "cafe_restaurant":  CategorySpec(0.15, math.log(700),  0.60, 1.20),
+    "pharmacy":         CategorySpec(0.10, math.log(800),  0.55, 0.80),
+    "fuel_station":     CategorySpec(0.10, math.log(2_000), 0.50, 0.70),
+    "clothing":         CategorySpec(0.09, math.log(3_000), 0.90, 0.40),
+    "e_commerce":       CategorySpec(0.08, math.log(1_500), 0.90, 0.50),
+    "electronics":      CategorySpec(0.05, math.log(5_000), 1.10, 0.20),
+}
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+def _load_wilaya_weights() -> tuple[np.ndarray, np.ndarray]:
+    df = pd.read_csv(config.WILAYA_WEIGHTS_CSV)
+    names = df["wilaya"].to_numpy()
+    weights = df["share_of_registered_businesses_pct"].to_numpy(dtype=float)
+    weights = weights / weights.sum()
+    # Sanity: every wilaya must have a centroid.
+    missing = [w for w in names if w not in WILAYA_CENTROIDS]
+    if missing:
+        raise RuntimeError(f"Missing centroid for wilayas: {missing}")
+    return names, weights
+
+
+def _jittered_coords(
+    rng: np.random.Generator,
+    wilaya: str,
+    scale_deg: float = 0.05,
+) -> tuple[float, float]:
+    lat, lng = WILAYA_CENTROIDS[wilaya]
+    return (
+        float(lat + rng.normal(0.0, scale_deg)),
+        float(lng + rng.normal(0.0, scale_deg)),
+    )
+
+
+def _day_activity_multiplier(day: int, start_dt: datetime) -> float:
+    """Volume multiplier for a given day-of-period (1..N_DAYS)."""
+    mult = 1.0
+    # Linear trend from 1.0 on day 1 to TREND_END_MULTIPLIER on the last day.
+    frac = (day - 1) / max(1, config.N_DAYS - 1)
+    mult *= 1.0 + frac * (config.TREND_END_MULTIPLIER - 1.0)
+    # Ramadan/Eid-style uplift window.
+    lo, hi = config.UPLIFT_DAYS
+    if lo <= day <= hi:
+        mult *= config.UPLIFT_MULTIPLIER
+    # Weekday effect: Friday is quieter (weekday == 4 in Python's Mon=0 convention).
+    dt = start_dt + timedelta(days=day - 1)
+    if dt.weekday() == 4:
+        mult *= config.FRIDAY_MULTIPLIER
+    # Month-start spike (first 3 days of each real calendar month).
+    if dt.day <= 3:
+        mult *= config.MONTH_START_MULTIPLIER
+    return mult
+
+
+def _sample_hour(rng: np.random.Generator, n: int) -> np.ndarray:
+    """Sample hours-of-day with midday + evening peaks and a 01-05 lull."""
+    # Hourly intensities, roughly: lull 00-05, ramp 06-11, peak 12-14, dip, peak 18-21, taper 22-23.
+    hourly = np.array(
+        [0.4, 0.3, 0.2, 0.2, 0.2, 0.3,   # 0-5
+         0.6, 1.0, 1.4, 1.8, 2.0, 2.2,   # 6-11
+         2.6, 2.4, 2.0, 1.8, 1.8, 2.0,   # 12-17
+         2.4, 2.4, 2.0, 1.4, 1.0, 0.6],  # 18-23
+        dtype=float,
+    )
+    p = hourly / hourly.sum()
+    return rng.choice(24, size=n, p=p)
+
+
+# ---------------------------------------------------------------------------
+# Population generation
+# ---------------------------------------------------------------------------
+def _generate_payers(
+    rng: np.random.Generator,
+    wilaya_names: np.ndarray,
+    wilaya_weights: np.ndarray,
+) -> pd.DataFrame:
+    n = config.N_PAYERS
+    payer_ids = np.array([f"P{idx:06d}" for idx in range(n)])
+    home_wilaya = rng.choice(wilaya_names, size=n, p=wilaya_weights)
+    # Account age at start of the period: median ~500 days, long tail.
+    account_age_days = rng.integers(low=30, high=3_000, size=n)
+    # Per-payer typical log-amount centre (adds personal variance on top of category).
+    personal_log_bias = rng.normal(0.0, 0.25, size=n)
+    # Per-payer base daily rate (mean ≈ 0.4 tx/day → ~180k over 5000 payers × 90 days).
+    base_lambda = rng.gamma(shape=2.0, scale=0.2, size=n)
+    # Each payer has 1 or 2 usual devices (10% have 2).
+    n_devices = np.where(rng.random(n) < 0.10, 2, 1)
+    # Devices get stable ids; store as a small list per payer.
+    # OS mix: Android dominates in the region.
+    os_choices = rng.choice(["Android", "iOS"], size=n, p=[0.85, 0.15])
+    return pd.DataFrame(
+        {
+            "payer_id": payer_ids,
+            "payer_home_wilaya": home_wilaya,
+            "payer_account_age_days": account_age_days,
+            "_personal_log_bias": personal_log_bias,
+            "_base_lambda": base_lambda,
+            "_n_devices": n_devices,
+            "_primary_os": os_choices,
+        }
+    )
+
+
+def _assign_devices(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+) -> dict[str, list[tuple[str, str]]]:
+    """Return {payer_id: [(device_id, device_os), ...]} for usual devices."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for _, row in payers.iterrows():
+        n = int(row["_n_devices"])
+        primary_os = row["_primary_os"]
+        devs: list[tuple[str, str]] = []
+        for k in range(n):
+            did = f"D{rng.integers(10**11, 10**12):012d}"
+            # If the payer has 2 devices, the secondary has a 25% chance of a different OS.
+            if k == 0 or rng.random() > 0.25:
+                dos = primary_os
+            else:
+                dos = "iOS" if primary_os == "Android" else "Android"
+            devs.append((did, dos))
+        out[row["payer_id"]] = devs
+    return out
+
+
+def _generate_merchants(
+    rng: np.random.Generator,
+    wilaya_names: np.ndarray,
+    wilaya_weights: np.ndarray,
+    start_dt: datetime,
+) -> pd.DataFrame:
+    n = config.N_MERCHANTS
+    # Category assignment via a weighted multinomial.
+    cat_names = list(CATEGORIES.keys())
+    cat_probs = np.array([CATEGORIES[c].share for c in cat_names], dtype=float)
+    cat_probs = cat_probs / cat_probs.sum()
+    cats = rng.choice(cat_names, size=n, p=cat_probs)
+    # Wilayas drawn from the ONS business-register weights.
+    wilayas = rng.choice(wilaya_names, size=n, p=wilaya_weights)
+    merchant_ids = np.array([f"M{idx:05d}" for idx in range(n)])
+
+    # Registration dates:
+    # - 85% old merchants (registered 180-1800 days before period start)
+    # - 10% medium (30-180 days old)
+    # - 5% recently registered (0-14 days old at the moment they first appear).
+    #   These are used by scenario 3 (mule merchant).
+    kind = rng.choice(["old", "medium", "recent"], size=n, p=[0.85, 0.10, 0.05])
+    ages_before_start = np.where(
+        kind == "old", rng.integers(180, 1_800, size=n),
+        np.where(kind == "medium", rng.integers(30, 180, size=n),
+                 rng.integers(-5, 15, size=n)),  # recent: may register a few days into the period
+    )
+    reg_dates = [start_dt - timedelta(days=int(a)) for a in ages_before_start]
+
+    return pd.DataFrame(
+        {
+            "merchant_id": merchant_ids,
+            "merchant_category": cats,
+            "merchant_wilaya": wilayas,
+            "merchant_registration_date": [d.date().isoformat() for d in reg_dates],
+            "_reg_dt": reg_dates,
+            "_kind": kind,  # internal marker, dropped before saving
+        }
+    )
+
+
+def _pick_favourite_merchants(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+) -> dict[str, np.ndarray]:
+    """Each payer gets 3-5 favourite merchants, biased toward the home wilaya."""
+    out: dict[str, np.ndarray] = {}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    merchant_wilayas = merchants["merchant_wilaya"].to_numpy()
+    merchant_cats = merchants["merchant_category"].to_numpy()
+    cat_weights = np.array(
+        [CATEGORIES[c].typical_tx_weight for c in merchant_cats], dtype=float
+    )
+    for _, row in payers.iterrows():
+        n_fav = int(rng.integers(3, 6))
+        # 70% weight to merchants in the same wilaya, 30% to any merchant.
+        same_wilaya = merchant_wilayas == row["payer_home_wilaya"]
+        probs = cat_weights.copy()
+        probs[same_wilaya] *= 3.0
+        probs = probs / probs.sum()
+        chosen = rng.choice(merchant_ids, size=n_fav, replace=False, p=probs)
+        out[row["payer_id"]] = chosen
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Legitimate transaction generation
+# ---------------------------------------------------------------------------
+def _sample_amount(
+    rng: np.random.Generator,
+    category: str,
+    personal_log_bias: float,
+) -> float:
+    spec = CATEGORIES[category]
+    mu = spec.amount_mu + personal_log_bias
+    amt = float(rng.lognormal(mean=mu, sigma=spec.amount_sigma))
+    # Clip to a reasonable payment range and round to nearest DZD.
+    amt = min(amt, 500_000.0)
+    amt = max(amt, 20.0)
+    return round(amt, 2)
+
+
+def _generate_legit_transactions(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_devices: dict[str, list[tuple[str, str]]],
+    favourites: dict[str, np.ndarray],
+    travellers: dict[str, tuple[int, int, str]],
+    phone_changers: dict[str, tuple[int, str, str]],
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Build the legitimate transaction set, day by day."""
+    payer_ids = payers["payer_id"].to_numpy()
+    base_lambda = payers["_base_lambda"].to_numpy()
+    personal_bias = payers["_personal_log_bias"].to_numpy()
+    home_wilayas = payers["payer_home_wilaya"].to_numpy()
+    account_ages = payers["payer_account_age_days"].to_numpy()
+
+    merchants_by_id = {
+        row["merchant_id"]: (
+            row["merchant_category"],
+            row["merchant_wilaya"],
+            row["merchant_registration_date"],
+            row["_reg_dt"],
+        )
+        for _, row in merchants.iterrows()
+    }
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    merchant_cats = merchants["merchant_category"].to_numpy()
+    merchant_weights = np.array(
+        [CATEGORIES[c].typical_tx_weight for c in merchant_cats], dtype=float
+    )
+    merchant_probs = merchant_weights / merchant_weights.sum()
+
+    # Only merchants that have existed by day d can receive legitimate traffic.
+    merchant_reg_dts = np.array([merchants_by_id[m][3] for m in merchant_ids])
+
+    rows: list[dict] = []
+    payer_sum_lambda = base_lambda.sum()
+    for day in range(1, config.N_DAYS + 1):
+        day_mult = _day_activity_multiplier(day, start_dt)
+        # Expected daily tx count across the whole population.
+        n_today = int(rng.poisson(payer_sum_lambda * day_mult))
+        if n_today == 0:
+            continue
+        # Pick payers weighted by base_lambda.
+        payer_pick = rng.choice(
+            len(payer_ids),
+            size=n_today,
+            replace=True,
+            p=base_lambda / payer_sum_lambda,
+        )
+        hours = _sample_hour(rng, n_today)
+        minutes = rng.integers(0, 60, size=n_today)
+        seconds = rng.integers(0, 60, size=n_today)
+        base_dt = start_dt + timedelta(days=day - 1)
+
+        # Restrict to merchants that are already registered by this day.
+        day_dt = base_dt
+        eligible_mask = merchant_reg_dts <= day_dt
+        eligible_idx = np.where(eligible_mask)[0]
+        eligible_probs = merchant_probs[eligible_idx]
+        eligible_probs = eligible_probs / eligible_probs.sum()
+
+        for i in range(n_today):
+            pidx = int(payer_pick[i])
+            pid = payer_ids[pidx]
+            favs = favourites[pid]
+            # 80% of the time pick a favourite merchant; 20% explore.
+            if rng.random() < 0.80:
+                mid = str(rng.choice(favs))
+            else:
+                mid = str(merchant_ids[rng.choice(eligible_idx, p=eligible_probs)])
+            # Guard: a brand-new merchant may not yet be registered for this payer.
+            if merchants_by_id[mid][3] > day_dt:
+                mid = str(merchant_ids[rng.choice(eligible_idx, p=eligible_probs)])
+            cat, m_wil, m_reg, _ = merchants_by_id[mid]
+            amt = _sample_amount(rng, cat, float(personal_bias[pidx]))
+
+            # Device: usual device. Phone-change logic kicks in after a certain day.
+            devs = payer_devices[pid]
+            if pid in phone_changers:
+                change_day, new_did, new_dos = phone_changers[pid]
+                if day >= change_day:
+                    did, dos = new_did, new_dos
+                else:
+                    did, dos = devs[int(rng.integers(0, len(devs)))]
+            else:
+                did, dos = devs[int(rng.integers(0, len(devs)))]
+
+            # Location: normally home wilaya, but travellers are elsewhere during the trip.
+            tx_wilaya = home_wilayas[pidx]
+            if pid in travellers:
+                trip_start, trip_end, trip_wilaya = travellers[pid]
+                if trip_start <= day <= trip_end:
+                    tx_wilaya = trip_wilaya
+            lat, lng = _jittered_coords(rng, tx_wilaya)
+
+            ts = base_dt + timedelta(
+                hours=int(hours[i]),
+                minutes=int(minutes[i]),
+                seconds=int(seconds[i]),
+            )
+
+            rows.append(
+                {
+                    "timestamp": ts,
+                    "amount_dzd": amt,
+                    "payer_id": pid,
+                    "payer_home_wilaya": home_wilayas[pidx],
+                    "payer_account_age_days": int(account_ages[pidx]) + (day - 1),
+                    "merchant_id": mid,
+                    "merchant_category": cat,
+                    "merchant_wilaya": m_wil,
+                    "merchant_registration_date": m_reg,
+                    "device_id": did,
+                    "device_os": dos,
+                    "tx_latitude": lat,
+                    "tx_longitude": lng,
+                    "is_fraud": 0,
+                    "fraud_scenario": "",
+                }
+            )
+
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Fraud scenarios
+# ---------------------------------------------------------------------------
+def _new_device_id(rng: np.random.Generator) -> str:
+    return f"D{rng.integers(10**11, 10**12):012d}"
+
+
+def _random_time_in_period(
+    rng: np.random.Generator,
+    start_dt: datetime,
+    min_day: int = 1,
+    max_day: int = None,
+) -> datetime:
+    if max_day is None:
+        max_day = config.N_DAYS
+    day = int(rng.integers(min_day, max_day + 1))
+    hour = int(rng.integers(0, 24))
+    minute = int(rng.integers(0, 60))
+    second = int(rng.integers(0, 60))
+    return start_dt + timedelta(days=day - 1, hours=hour, minutes=minute, seconds=second)
+
+
+def _generate_fraud_bursts(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_medians: dict[str, float],
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 1: card testing / burst."""
+    rows: list[dict] = []
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    merchants_by_id = {
+        row["merchant_id"]: row for _, row in merchants.iterrows()
+    }
+    n_bursts = 55  # 55 bursts × ~6 txs ≈ 330 fraud txs
+    for _ in range(n_bursts):
+        prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
+        pid = prow["payer_id"]
+        burst_start = _random_time_in_period(rng, start_dt)
+        burst_device = _new_device_id(rng)
+        burst_os = rng.choice(["Android", "iOS"], p=[0.7, 0.3])
+        n_txs = int(rng.integers(5, 9))
+        # Pick low-value categories.
+        for i in range(n_txs):
+            mid = str(rng.choice(merchant_ids))
+            mrow = merchants_by_id[mid]
+            cat = mrow["merchant_category"]
+            amt = round(float(rng.uniform(200, 2_000)), 2)
+            ts = burst_start + timedelta(seconds=int(rng.integers(5, 120)) * (i + 1))
+            lat, lng = _jittered_coords(rng, prow["payer_home_wilaya"])
+            rows.append(
+                {
+                    "timestamp": ts,
+                    "amount_dzd": amt,
+                    "payer_id": pid,
+                    "payer_home_wilaya": prow["payer_home_wilaya"],
+                    "payer_account_age_days": int(prow["payer_account_age_days"]),
+                    "merchant_id": mid,
+                    "merchant_category": cat,
+                    "merchant_wilaya": mrow["merchant_wilaya"],
+                    "merchant_registration_date": mrow["merchant_registration_date"],
+                    "device_id": burst_device,
+                    "device_os": burst_os,
+                    "tx_latitude": lat,
+                    "tx_longitude": lng,
+                    "is_fraud": 1,
+                    "fraud_scenario": "burst",
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _generate_fraud_ato(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_medians: dict[str, float],
+    wilaya_names: np.ndarray,
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 2: account takeover (new device + different wilaya + big amount)."""
+    rows: list[dict] = []
+    merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    n = 240
+    for _ in range(n):
+        prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
+        pid = prow["payer_id"]
+        home = prow["payer_home_wilaya"]
+        # Pick a different wilaya for the transaction.
+        other_wilaya = home
+        while other_wilaya == home:
+            other_wilaya = str(rng.choice(wilaya_names))
+        # Pick any merchant.
+        mid = str(rng.choice(merchant_ids))
+        mrow = merchants_by_id[mid]
+        median = payer_medians.get(pid, 800.0)
+        amt = round(float(median * rng.uniform(10.0, 40.0)), 2)
+        amt = min(amt, 500_000.0)
+        ts = _random_time_in_period(rng, start_dt)
+        lat, lng = _jittered_coords(rng, other_wilaya)
+        rows.append(
+            {
+                "timestamp": ts,
+                "amount_dzd": amt,
+                "payer_id": pid,
+                "payer_home_wilaya": home,
+                "payer_account_age_days": int(prow["payer_account_age_days"]),
+                "merchant_id": mid,
+                "merchant_category": mrow["merchant_category"],
+                "merchant_wilaya": mrow["merchant_wilaya"],
+                "merchant_registration_date": mrow["merchant_registration_date"],
+                "device_id": _new_device_id(rng),
+                "device_os": rng.choice(["Android", "iOS"], p=[0.7, 0.3]),
+                "tx_latitude": lat,
+                "tx_longitude": lng,
+                "is_fraud": 1,
+                "fraud_scenario": "account_takeover",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _generate_fraud_mule_merchants(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 3: a recently registered merchant suddenly receives many first-time payers."""
+    rows: list[dict] = []
+    # Candidate mules: merchants registered 0-14 days before the period or inside it.
+    period_end = start_dt + timedelta(days=config.N_DAYS - 1)
+    cand = merchants[
+        (merchants["_reg_dt"] >= start_dt - timedelta(days=14))
+        & (merchants["_reg_dt"] <= period_end - timedelta(days=5))
+    ]
+    if len(cand) == 0:
+        return pd.DataFrame(rows)
+    n_mules = min(5, len(cand))
+    mules = cand.sample(n=n_mules, random_state=int(rng.integers(0, 2**31)))
+    payer_ids = payers["payer_id"].to_numpy()
+    home_wilayas = payers["payer_home_wilaya"].to_numpy()
+    for _, mrow in mules.iterrows():
+        # Spike over a 2-4 day window starting shortly after registration.
+        reg_dt = mrow["_reg_dt"]
+        spike_start = max(reg_dt, start_dt) + timedelta(days=int(rng.integers(0, 3)))
+        spike_days = int(rng.integers(2, 5))
+        n_payers_hit = int(rng.integers(40, 61))
+        picked = rng.choice(len(payer_ids), size=n_payers_hit, replace=False)
+        for pidx in picked:
+            pid = payer_ids[pidx]
+            home = home_wilayas[pidx]
+            # Random time within the spike window.
+            offset_s = int(rng.integers(0, spike_days * 86_400))
+            ts = spike_start + timedelta(seconds=offset_s)
+            if ts > start_dt + timedelta(days=config.N_DAYS - 1, hours=23, minutes=59):
+                continue
+            cat = mrow["merchant_category"]
+            amt = _sample_amount(rng, cat, 0.0)
+            lat, lng = _jittered_coords(rng, home)
+            rows.append(
+                {
+                    "timestamp": ts,
+                    "amount_dzd": amt,
+                    "payer_id": pid,
+                    "payer_home_wilaya": home,
+                    "payer_account_age_days": int(payers.iloc[pidx]["payer_account_age_days"]),
+                    "merchant_id": mrow["merchant_id"],
+                    "merchant_category": cat,
+                    "merchant_wilaya": mrow["merchant_wilaya"],
+                    "merchant_registration_date": mrow["merchant_registration_date"],
+                    "device_id": _new_device_id(rng),
+                    "device_os": rng.choice(["Android", "iOS"], p=[0.8, 0.2]),
+                    "tx_latitude": lat,
+                    "tx_longitude": lng,
+                    "is_fraud": 1,
+                    "fraud_scenario": "mule_merchant",
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _generate_fraud_tampered_qr(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    wilaya_names: np.ndarray,
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 4: payment to an unknown, recently registered merchant, with location mismatch."""
+    rows: list[dict] = []
+    # Candidate "unknown" merchants: registered in the last 60 days before/during the period.
+    cand = merchants[
+        merchants["_reg_dt"] >= start_dt - timedelta(days=60)
+    ]
+    if len(cand) == 0:
+        cand = merchants.sample(n=min(20, len(merchants)), random_state=0)
+    cand_ids = cand["merchant_id"].to_numpy()
+    cand_by_id = {row["merchant_id"]: row for _, row in cand.iterrows()}
+    n = 240
+    for _ in range(n):
+        prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
+        pid = prow["payer_id"]
+        home = prow["payer_home_wilaya"]
+        mid = str(rng.choice(cand_ids))
+        mrow = cand_by_id[mid]
+        # Location mismatch: tx coords placed in a wilaya different from both home and merchant.
+        other = home
+        while other == home or other == mrow["merchant_wilaya"]:
+            other = str(rng.choice(wilaya_names))
+        amt = round(float(rng.uniform(1_500, 15_000)), 2)
+        ts = _random_time_in_period(rng, start_dt)
+        lat, lng = _jittered_coords(rng, other)
+        rows.append(
+            {
+                "timestamp": ts,
+                "amount_dzd": amt,
+                "payer_id": pid,
+                "payer_home_wilaya": home,
+                "payer_account_age_days": int(prow["payer_account_age_days"]),
+                "merchant_id": mid,
+                "merchant_category": mrow["merchant_category"],
+                "merchant_wilaya": mrow["merchant_wilaya"],
+                "merchant_registration_date": mrow["merchant_registration_date"],
+                "device_id": _new_device_id(rng) if rng.random() < 0.6 else f"D{rng.integers(10**11, 10**12):012d}",
+                "device_os": rng.choice(["Android", "iOS"], p=[0.7, 0.3]),
+                "tx_latitude": lat,
+                "tx_longitude": lng,
+                "is_fraud": 1,
+                "fraud_scenario": "tampered_qr",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _generate_fraud_night(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_medians: dict[str, float],
+    favourites: dict[str, np.ndarray],
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 5: large night-time payments (01:00-05:00) to unusual merchants."""
+    rows: list[dict] = []
+    merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    n = 240
+    for _ in range(n):
+        prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
+        pid = prow["payer_id"]
+        home = prow["payer_home_wilaya"]
+        favs = set(favourites[pid])
+        # Pick a non-favourite merchant.
+        mid = str(rng.choice(merchant_ids))
+        tries = 0
+        while mid in favs and tries < 5:
+            mid = str(rng.choice(merchant_ids))
+            tries += 1
+        mrow = merchants_by_id[mid]
+        median = payer_medians.get(pid, 800.0)
+        amt = round(float(median * rng.uniform(6.0, 20.0)), 2)
+        amt = min(amt, 300_000.0)
+        day = int(rng.integers(1, config.N_DAYS + 1))
+        hour = int(rng.integers(config.NIGHT_START_HOUR, config.NIGHT_END_HOUR))
+        minute = int(rng.integers(0, 60))
+        second = int(rng.integers(0, 60))
+        ts = start_dt + timedelta(days=day - 1, hours=hour, minutes=minute, seconds=second)
+        lat, lng = _jittered_coords(rng, home)
+        rows.append(
+            {
+                "timestamp": ts,
+                "amount_dzd": amt,
+                "payer_id": pid,
+                "payer_home_wilaya": home,
+                "payer_account_age_days": int(prow["payer_account_age_days"]),
+                "merchant_id": mid,
+                "merchant_category": mrow["merchant_category"],
+                "merchant_wilaya": mrow["merchant_wilaya"],
+                "merchant_registration_date": mrow["merchant_registration_date"],
+                "device_id": _new_device_id(rng) if rng.random() < 0.5 else f"D{rng.integers(10**11, 10**12):012d}",
+                "device_os": rng.choice(["Android", "iOS"], p=[0.7, 0.3]),
+                "tx_latitude": lat,
+                "tx_longitude": lng,
+                "is_fraud": 1,
+                "fraud_scenario": "night_high_amount",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _generate_fraud_social(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    merchants: pd.DataFrame,
+    payer_medians: dict[str, float],
+    favourites: dict[str, np.ndarray],
+    payer_devices: dict[str, list[tuple[str, str]]],
+    start_dt: datetime,
+) -> pd.DataFrame:
+    """Scenario 6: usual device + home location, but a very large amount to a new merchant (hard case)."""
+    rows: list[dict] = []
+    merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    n = 220
+    for _ in range(n):
+        prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
+        pid = prow["payer_id"]
+        home = prow["payer_home_wilaya"]
+        favs = set(favourites[pid])
+        # Non-favourite merchant.
+        mid = str(rng.choice(merchant_ids))
+        tries = 0
+        while mid in favs and tries < 5:
+            mid = str(rng.choice(merchant_ids))
+            tries += 1
+        mrow = merchants_by_id[mid]
+        median = payer_medians.get(pid, 800.0)
+        amt = round(float(median * rng.uniform(15.0, 60.0)), 2)
+        amt = min(amt, 400_000.0)
+        ts = _random_time_in_period(rng, start_dt)
+        # Keep the hour sane (not forced to night).
+        did, dos = payer_devices[pid][0]  # usual device
+        lat, lng = _jittered_coords(rng, home)
+        rows.append(
+            {
+                "timestamp": ts,
+                "amount_dzd": amt,
+                "payer_id": pid,
+                "payer_home_wilaya": home,
+                "payer_account_age_days": int(prow["payer_account_age_days"]),
+                "merchant_id": mid,
+                "merchant_category": mrow["merchant_category"],
+                "merchant_wilaya": mrow["merchant_wilaya"],
+                "merchant_registration_date": mrow["merchant_registration_date"],
+                "device_id": did,
+                "device_os": dos,
+                "tx_latitude": lat,
+                "tx_longitude": lng,
+                "is_fraud": 1,
+                "fraud_scenario": "social_engineering",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Legitimate look-alikes: travellers and phone changers
+# ---------------------------------------------------------------------------
+def _pick_travellers(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+    wilaya_names: np.ndarray,
+) -> dict[str, tuple[int, int, str]]:
+    n_trav = int(0.05 * len(payers))
+    chosen = payers.sample(n=n_trav, random_state=int(rng.integers(0, 2**31)))
+    out: dict[str, tuple[int, int, str]] = {}
+    for _, row in chosen.iterrows():
+        home = row["payer_home_wilaya"]
+        start = int(rng.integers(5, config.N_DAYS - 10))
+        length = int(rng.integers(3, 8))
+        other = home
+        while other == home:
+            other = str(rng.choice(wilaya_names))
+        out[row["payer_id"]] = (start, start + length, other)
+    return out
+
+
+def _pick_phone_changers(
+    rng: np.random.Generator,
+    payers: pd.DataFrame,
+) -> dict[str, tuple[int, str, str]]:
+    n_pc = int(0.03 * len(payers))
+    chosen = payers.sample(n=n_pc, random_state=int(rng.integers(0, 2**31)))
+    out: dict[str, tuple[int, str, str]] = {}
+    for _, row in chosen.iterrows():
+        change_day = int(rng.integers(20, config.N_DAYS - 10))
+        new_did = _new_device_id(rng)
+        new_dos = row["_primary_os"]
+        out[row["payer_id"]] = (change_day, new_did, new_dos)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Missingness, label noise, finalisation
+# ---------------------------------------------------------------------------
+def _apply_missingness(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    is_fraud = df["is_fraud"].to_numpy() == 1
+    r = rng.random(len(df))
+    device_missing = np.where(
+        is_fraud,
+        r < config.P_DEVICE_MISSING_FRAUD,
+        r < config.P_DEVICE_MISSING_LEGIT,
+    )
+    r2 = rng.random(len(df))
+    loc_missing = np.where(
+        is_fraud,
+        r2 < config.P_LOCATION_MISSING_FRAUD,
+        r2 < config.P_LOCATION_MISSING_LEGIT,
+    )
+    df.loc[device_missing, "device_id"] = np.nan
+    df.loc[device_missing, "device_os"] = np.nan
+    df.loc[loc_missing, "tx_latitude"] = np.nan
+    df.loc[loc_missing, "tx_longitude"] = np.nan
+    return df
+
+
+def _apply_label_noise(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    fraud_idx = df.index[df["is_fraud"] == 1].to_numpy()
+    if len(fraud_idx) == 0:
+        return df
+    n_flip = int(round(config.LABEL_NOISE_RATE * len(fraud_idx)))
+    if n_flip == 0:
+        return df
+    flip = rng.choice(fraud_idx, size=n_flip, replace=False)
+    df.loc[flip, "is_fraud"] = 0
+    # fraud_scenario kept as-is for auditing; marked with a suffix to flag the noise.
+    df.loc[flip, "fraud_scenario"] = df.loc[flip, "fraud_scenario"].astype(str) + "__label_noise"
+    return df
+
+
+def _compute_payer_medians(txs: pd.DataFrame) -> dict[str, float]:
+    return txs.groupby("payer_id")["amount_dzd"].median().to_dict()
+
+
+# ---------------------------------------------------------------------------
+# Summary printing
+# ---------------------------------------------------------------------------
+def print_summary(df: pd.DataFrame, start_dt: datetime, wilaya_names: np.ndarray) -> None:
+    print("=" * 72)
+    print("SYNTHETIC QR TRANSACTIONS — Phase 1 summary")
+    print("=" * 72)
+    print(f"Seed: {config.SEED}")
+    print(f"Window: {start_dt.date().isoformat()} .. "
+          f"{(start_dt + timedelta(days=config.N_DAYS - 1)).date().isoformat()}  "
+          f"({config.N_DAYS} days)")
+    print(f"Payers: {df['payer_id'].nunique():,}")
+    print(f"Merchants: {df['merchant_id'].nunique():,}")
+    print(f"Total transactions: {len(df):,}")
+
+    fraud = df["is_fraud"] == 1
+    print(f"Fraud rows (is_fraud=1): {fraud.sum():,}")
+    print(f"Fraud rate: {fraud.mean():.4%}")
+
+    print("\nPer-scenario fraud counts (includes label_noise-flipped rows for audit):")
+    scn = df[df["fraud_scenario"] != ""].copy()
+    scn["scenario_root"] = scn["fraud_scenario"].str.replace("__label_noise", "", regex=False)
+    counts = scn.groupby("scenario_root").size().sort_values(ascending=False)
+    for name, n in counts.items():
+        noisy = (scn["fraud_scenario"] == name + "__label_noise").sum()
+        print(f"  {name:>22s} : {n:>5d}  (of which flipped to label 0: {noisy})")
+
+    print("\nMissingness per column:")
+    for col in ["device_id", "device_os", "tx_latitude", "tx_longitude"]:
+        pct = df[col].isna().mean() * 100
+        print(f"  {col:>18s} : {pct:5.2f}% missing")
+
+    print("\nAmount quantiles (DZD):")
+    q = df["amount_dzd"].quantile([0.5, 0.9, 0.99]).to_dict()
+    mean_amt = df["amount_dzd"].mean()
+    print(f"  median: {q[0.5]:>10,.1f}   p90: {q[0.9]:>10,.1f}   "
+          f"p99: {q[0.99]:>10,.1f}   mean: {mean_amt:>10,.1f}")
+
+    print("\nTop 10 merchant wilayas (share of transactions vs ONS target):")
+    wdf = pd.read_csv(config.WILAYA_WEIGHTS_CSV)
+    target = dict(zip(wdf["wilaya"], wdf["share_of_registered_businesses_pct"]))
+    shares = df["merchant_wilaya"].value_counts(normalize=True).head(10) * 100
+    for wil, share in shares.items():
+        tgt = target.get(wil, float("nan"))
+        print(f"  {wil:>22s} : {share:5.2f}%  (ONS target {tgt:5.2f}%)")
+
+    print("\nOutput:")
+    print(f"  CSV: {config.RAW_TRANSACTIONS_CSV}")
+    print(f"  Datasheet: {config.DATASHEET_MD}")
+    print("=" * 72)
+
+
+# ---------------------------------------------------------------------------
+# Datasheet writer
+# ---------------------------------------------------------------------------
+def write_datasheet(df: pd.DataFrame, start_dt: datetime) -> None:
+    fraud = df["is_fraud"] == 1
+    scn_counts = (
+        df[df["fraud_scenario"] != ""]["fraud_scenario"]
+        .str.replace("__label_noise", "", regex=False)
+        .value_counts()
+        .to_dict()
+    )
+    miss = {
+        col: df[col].isna().mean() * 100
+        for col in ["device_id", "device_os", "tx_latitude", "tx_longitude"]
+    }
+    amt_q = df["amount_dzd"].quantile([0.5, 0.9, 0.99]).to_dict()
+
+    md = f"""# DATASHEET — Synthetic QR payment transactions
+
+> **This dataset is SYNTHETIC.** It is generated by
+> [`src/generate_data.py`](../src/generate_data.py) with seed
+> `{config.SEED}` and is NOT real customer data. It is NOT statistically
+> representative of Algeria. Do not present it as such. It exists only so the
+> team can prototype the C1 fraud-detection system for the BankTech AI Hackathon
+> (University of Constantine 2, 13-15 Dec 2026).
+
+## 1. Scope
+
+- Rows: {len(df):,} transactions
+- Payers: {df['payer_id'].nunique():,} synthetic accounts
+- Merchants: {df['merchant_id'].nunique():,} synthetic merchants
+- Window: {start_dt.date().isoformat()} to {(start_dt + timedelta(days=config.N_DAYS - 1)).date().isoformat()} ({config.N_DAYS} days)
+- Fraud rate: {fraud.mean():.4%} (target ~0.8%)
+
+Dates are abstract markers for day 1..90 of the period. They are not tied to
+any real-world Algerian QR payment traffic.
+
+## 2. Columns
+
+| Column | Type | Notes |
+|---|---|---|
+| `transaction_id` | string | Opaque UUID. No personal information. |
+| `timestamp` | ISO-8601 datetime | Local naive timestamp. |
+| `amount_dzd` | float | Algerian dinars. Log-normal per category. |
+| `payer_id` | string | Opaque synthetic id (`P######`). |
+| `payer_home_wilaya` | string | One of 58 Algerian wilayas. |
+| `payer_account_age_days` | int | At transaction time. |
+| `merchant_id` | string | Opaque synthetic id (`M#####`). |
+| `merchant_category` | string | grocery / pharmacy / cafe_restaurant / fuel_station / mobile_top_up / clothing / electronics / e_commerce. |
+| `merchant_wilaya` | string | Sampled from ONS business shares. |
+| `merchant_registration_date` | ISO date | Some merchants are deliberately very new (scenario 3). |
+| `device_id` | string or null | ~{miss['device_id']:.1f}% missing (informative). |
+| `device_os` | string or null | Android dominant. |
+| `tx_latitude` / `tx_longitude` | float or null | Approximate wilaya centroid + jitter. ~{miss['tx_latitude']:.1f}% missing. |
+| `is_fraud` | int (0/1) | 2% label noise: some fraud flipped to 0. |
+| `fraud_scenario` | string | Empty for legit. One of 6 scenarios otherwise. Rows with `__label_noise` suffix have `is_fraud=0` on purpose — kept for audit. |
+
+## 3. Calibration sources (cited per the data-cleaning rule)
+
+- [`data/reference/calibration.md`](reference/calibration.md) — GIE Monétique
+  settings for amounts, seasonality, DZ Mob Pay context, and overall market
+  figures.
+- [`data/reference/wilaya_weights.csv`](reference/wilaya_weights.csv) — ONS
+  "Répertoire des agents économiques et sociaux, personnes physiques",
+  situation 31/12/2023. Used as sampling weights for `merchant_wilaya` and
+  `payer_home_wilaya`.
+- Supporting PDFs live under [`data/reference/pdfs/`](reference/pdfs/).
+
+**Our dataset scale is deliberately larger than real DZ Mob Pay QR volumes
+(~5k transactions per month in Oct 2026)** so that a model has enough examples
+to learn from. This is stated in the calibration doc and repeated here.
+
+## 4. Amount distribution
+
+Log-normal per category, chosen so that the overall median ≈ 600-900 DZD and
+the mean ≈ 900 DZD. Electronics and clothing carry a long tail toward
+~8,000-13,000 DZD.
+
+Actual observed:
+- Median: {amt_q[0.5]:,.1f} DZD
+- p90: {amt_q[0.9]:,.1f} DZD
+- p99: {amt_q[0.99]:,.1f} DZD
+- Mean: {df['amount_dzd'].mean():,.1f} DZD
+
+## 5. Seasonality and weekly pattern
+
+- Ramadan/Eid-style uplift: +{int((config.UPLIFT_MULTIPLIER - 1) * 100)}% volume in days {config.UPLIFT_DAYS[0]}-{config.UPLIFT_DAYS[1]} of the period.
+- Friday dip: x{config.FRIDAY_MULTIPLIER} on weekday Friday.
+- Month-start spike: x{config.MONTH_START_MULTIPLIER} on the first 3 calendar days of each month.
+- Linear upward trend to x{config.TREND_END_MULTIPLIER} over the 90-day window.
+
+## 6. Fraud scenarios (observed counts, before label noise flipping)
+
+{chr(10).join(f'- **{name}**: {scn_counts.get(name, 0)}' for name in ['burst', 'account_takeover', 'mule_merchant', 'tampered_qr', 'night_high_amount', 'social_engineering'])}
+
+Plus 2% label noise: a few fraud rows are deliberately labelled `is_fraud=0`
+to simulate real-world labelling imperfection. The original `fraud_scenario`
+is kept with a `__label_noise` suffix so the audit can find them.
+
+## 7. Legitimate look-alikes (to prevent the task from being too easy)
+
+- ~5% of payers travel to another wilaya for 3-7 days — produces legitimate
+  wilaya mismatches.
+- ~3% of payers change phone mid-period — new `device_id` with otherwise
+  normal behaviour.
+- Large legitimate purchases emerge naturally from the log-normal tail of
+  electronics and clothing.
+
+## 8. Missingness
+
+| Column | % missing (observed) | Design intent |
+|---|---|---|
+| `device_id` | {miss['device_id']:.2f}% | ~3% legit / ~5% fraud (informative). |
+| `device_os` | {miss['device_os']:.2f}% | Follows `device_id`. |
+| `tx_latitude` | {miss['tx_latitude']:.2f}% | ~8% legit / ~12% fraud (informative). |
+| `tx_longitude` | {miss['tx_longitude']:.2f}% | Follows `tx_latitude`. |
+
+No other column is missing by design. The audit step
+([`src/audit.py`](../src/audit.py)) will verify this on the CSV.
+
+## 9. Preprocessing
+
+- No cleaning is applied by the generator. Imputation, scaling and encoding
+  are fit on the training split only, inside a scikit-learn pipeline
+  (Phase 5), per `.cursor/rules/data-cleaning.mdc`.
+- The time split is enforced in training: days 1-{config.TRAIN_DAYS[1]} train,
+  {config.VAL_DAYS[0]}-{config.VAL_DAYS[1]} validation, {config.TEST_DAYS[0]}-{config.TEST_DAYS[1]} test.
+
+## 10. Ethics, privacy and licensing
+
+- No real personal data is used or embedded. `payer_id` and `merchant_id` are
+  opaque synthetic strings.
+- No API keys, credentials, or secrets are stored in the dataset or the
+  generator.
+- Treat this dataset and all derived metrics as illustrative. Any mention in
+  the pitch or app must carry the SIMULATED label.
+
+## 11. Reproducibility
+
+Regenerate exactly with:
+
+```
+python -m src.generate_data
+```
+
+Seed `{config.SEED}` is fixed in [`src/config.py`](../src/config.py).
+"""
+    config.DATASHEET_MD.write_text(md, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+def main() -> None:
+    config.ensure_dirs()
+    rng = np.random.default_rng(config.SEED)
+    start_dt = datetime.fromisoformat(config.START_DATE)
+
+    print("[1/7] Loading wilaya weights ...")
+    wilaya_names, wilaya_weights = _load_wilaya_weights()
+
+    print("[2/7] Generating payers and merchants ...")
+    payers = _generate_payers(rng, wilaya_names, wilaya_weights)
+    merchants = _generate_merchants(rng, wilaya_names, wilaya_weights, start_dt)
+    payer_devices = _assign_devices(rng, payers)
+    favourites = _pick_favourite_merchants(rng, payers, merchants)
+    travellers = _pick_travellers(rng, payers, wilaya_names)
+    phone_changers = _pick_phone_changers(rng, payers)
+
+    print("[3/7] Generating legitimate transactions ...")
+    legit = _generate_legit_transactions(
+        rng, payers, merchants, payer_devices, favourites,
+        travellers, phone_changers, start_dt,
+    )
+    print(f"      legit rows: {len(legit):,}")
+
+    print("[4/7] Computing payer medians for fraud scenarios ...")
+    payer_medians = _compute_payer_medians(legit)
+
+    print("[5/7] Generating fraud scenarios ...")
+    frauds = pd.concat(
+        [
+            _generate_fraud_bursts(rng, payers, merchants, payer_medians, start_dt),
+            _generate_fraud_ato(rng, payers, merchants, payer_medians, wilaya_names, start_dt),
+            _generate_fraud_mule_merchants(rng, payers, merchants, start_dt),
+            _generate_fraud_tampered_qr(rng, payers, merchants, wilaya_names, start_dt),
+            _generate_fraud_night(rng, payers, merchants, payer_medians, favourites, start_dt),
+            _generate_fraud_social(
+                rng, payers, merchants, payer_medians, favourites, payer_devices, start_dt
+            ),
+        ],
+        ignore_index=True,
+    )
+    print(f"      fraud rows: {len(frauds):,}")
+
+    print("[6/7] Combining, adding ids, noise, and missingness ...")
+    df = pd.concat([legit, frauds], ignore_index=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
+    df.insert(
+        0,
+        "transaction_id",
+        [f"T{idx:08d}" for idx in range(len(df))],
+    )
+    df = _apply_label_noise(df, rng)
+    df = _apply_missingness(df, rng)
+    # Canonical column order.
+    df = df[
+        [
+            "transaction_id", "timestamp", "amount_dzd",
+            "payer_id", "payer_home_wilaya", "payer_account_age_days",
+            "merchant_id", "merchant_category", "merchant_wilaya",
+            "merchant_registration_date",
+            "device_id", "device_os",
+            "tx_latitude", "tx_longitude",
+            "is_fraud", "fraud_scenario",
+        ]
+    ]
+
+    print("[7/7] Writing CSV and datasheet ...")
+    df.to_csv(config.RAW_TRANSACTIONS_CSV, index=False)
+    write_datasheet(df, start_dt)
+
+    print()
+    print_summary(df, start_dt, wilaya_names)
+
+
+if __name__ == "__main__":
+    main()

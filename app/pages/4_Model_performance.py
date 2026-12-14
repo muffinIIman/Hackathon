@@ -13,15 +13,11 @@ if str(ROOT) not in sys.path:
 import plotly.graph_objects as go
 import streamlit as st
 
-from app.common import SCENARIO_LABELS, evaluation, icon_path, test_curve
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="Model performance",
-    page_icon=icon_path("nav_performance"),
-    layout="wide",
-)
+configure_page("Model performance")
 
-from app.common import section_title, shell
+from app.common import SCENARIO_LABELS, evaluation, guard, section_title, shell, test_curve
 from src import config
 from src.db import get_metrics
 
@@ -49,11 +45,11 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
         )
         body.append(f"<tr>{cells}</tr>")
     return (
-        "<table class='pct'><thead><tr>"
+        "<div class='table-scroll'><table class='pct'><thead><tr>"
         + head
         + "</tr></thead><tbody>"
         + "".join(body)
-        + "</tbody></table>"
+        + "</tbody></table></div>"
     )
 
 
@@ -81,7 +77,7 @@ def _kpis(report: dict) -> str:
             "Legit wrongly flagged",
             f"{int(model['legit_wrongly_flagged']):,}",
             "#FBBF24",
-            f"{_pct(model['legit_wrongly_flagged_rate'], 3)} of legitimate payments",
+            f"{_pct(model['legit_wrongly_flagged_rate'])} of legitimate payments",
         ),
         (
             "Fraud missed",
@@ -365,7 +361,7 @@ def render() -> None:
     st.markdown(f'<div class="notice">{escape(_BANNER)}</div>', unsafe_allow_html=True)
     curve_path = config.MODELS_DIR / "test_curve_v2.json"
     if not curve_path.is_file():
-        st.error("models/test_curve_v2.json is not on disk yet.")
+        st.error("The saved test curve is not available yet.")
         return
     curve = test_curve()
     v1 = json.loads((config.MODELS_DIR / "test_metrics_v1.json").read_text(encoding="utf-8"))
@@ -449,4 +445,4 @@ def render() -> None:
             st.markdown(_rules_card(report), unsafe_allow_html=True)
 
 
-render()
+guard(render)

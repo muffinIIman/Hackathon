@@ -14,19 +14,18 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app.common import icon_path
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="Score a payment",
-    page_icon=icon_path("score"),
-    layout="wide",
-)
+configure_page("Score a payment")
 
 from app.common import (
     choose_coordinates,
     choose_device,
+    format_when,
+    guard,
     history_before,
     merchant_fields,
+    money,
     payer_home,
     payer_snapshot,
     section_title,
@@ -46,7 +45,7 @@ def _profile_card(bundle: dict, payer_id: str, before: pd.Timestamp, fallback_ho
             return
         snap = payer_snapshot(bundle, payer_id, before)
         home = escape(str(snap["home"] or fallback_home or "—"))
-        median = "—" if snap["median_amount"] is None else f"{snap['median_amount']:,.0f}"
+        median = "—" if snap["median_amount"] is None else money(snap["median_amount"])
         usual = escape(str(snap["usual_device"] or "—"))
         st.markdown(
             '<div class="profile-grid">'
@@ -66,11 +65,38 @@ def _profile_card(bundle: dict, payer_id: str, before: pd.Timestamp, fallback_ho
                 width="stretch",
                 column_config={
                     "date": "Date",
-                    "amount": st.column_config.NumberColumn("Amount", format="%.0f"),
+                    "amount": "Amount",
                     "merchant": "Merchant",
                     "category": "Category",
                 },
             )
+
+
+def _inline(slot, message: str) -> None:
+    if message:
+        slot.markdown(f'<div class="field-error">{escape(message)}</div>', unsafe_allow_html=True)
+
+
+def _first_payment(bundle: dict, payer_id: str):
+    indexes = bundle["payer_index"].get(payer_id) or []
+    if not indexes:
+        return None
+    return bundle["raw"].iloc[indexes]["timestamp"].min()
+
+
+def _reset_form() -> None:
+    for key in (
+        "score_amount",
+        "score_payer",
+        "score_typed_payer",
+        "score_typed_home",
+        "score_merchant",
+        "score_when",
+        "score_device",
+        "score_location",
+    ):
+        st.session_state.pop(key, None)
+    st.session_state.pop("last_score", None)
 
 
 def render() -> None:
@@ -89,27 +115,65 @@ def render() -> None:
         with st.container(border=True):
             section_title("Score a payment")
             amount_col, payer_col = st.columns(2)
-            amount = amount_col.number_input("Amount DZD", min_value=0.0, value=500.0, step=50.0)
+            amount = amount_col.number_input(
+                "Amount DZD",
+                min_value=0.0,
+                value=500.0,
+                step=50.0,
+                key="score_amount",
+                persist_state="session",
+            )
+            amount_msg = amount_col.empty()
             payer_choice = payer_col.selectbox(
                 "Payer",
                 ["Type a payer id", *payers],
                 index=payer_index,
+                key="score_payer",
+                persist_state="session",
             )
+            payer_msg = payer_col.empty()
             typed_payer = ""
             typed_home = bundle["wilayas"][0]
             if payer_choice == "Type a payer id":
-                typed_payer = st.text_input("Payer id", value="")
-                typed_home = st.selectbox("Home wilaya for a new payer", bundle["wilayas"])
+                typed_payer = st.text_input(
+                    "Payer id", value="", key="score_typed_payer", persist_state="session"
+                )
+                typed_home = st.selectbox(
+                    "Home wilaya for a new payer",
+                    bundle["wilayas"],
+                    key="score_typed_home",
+                    persist_state="session",
+                )
             merchant_col, when_col = st.columns(2)
-            merchant_id = merchant_col.selectbox("Merchant", merchants, index=merchant_index)
-            when = when_col.datetime_input("Date and time", value=default_when)
-            device_choice = st.radio("Device", ["Usual", "New", "Missing"], horizontal=True)
+            merchant_id = merchant_col.selectbox(
+                "Merchant",
+                merchants,
+                index=merchant_index,
+                key="score_merchant",
+                persist_state="session",
+            )
+            merchant_msg = merchant_col.empty()
+            when = when_col.datetime_input(
+                "Date and time", value=default_when, key="score_when", persist_state="session"
+            )
+            when_msg = when_col.empty()
+            device_choice = st.radio(
+                "Device",
+                ["Usual", "New", "Missing"],
+                horizontal=True,
+                key="score_device",
+                persist_state="session",
+            )
             location_choice = st.radio(
                 "Location",
                 ["Home", "Other wilaya", "Missing"],
                 horizontal=True,
+                key="score_location",
+                persist_state="session",
             )
-            submitted = st.button("Score payment", type="primary", width="stretch")
+            submit_col, reset_col = st.columns(2)
+            submitted = submit_col.button("Score payment", type="primary", width="stretch")
+            reset_col.button("Reset form", width="stretch", on_click=_reset_form)
 
     device_key = {"Usual": "usual", "New": "new", "Missing": "missing"}[device_choice]
     location_key = {"Home": "home wilaya", "Other wilaya": "other wilaya", "Missing": "missing"}[location_choice]
@@ -123,11 +187,23 @@ def render() -> None:
         _profile_card(bundle, payer_id, pd.Timestamp(when), home)
 
     if submitted:
-        if not payer_id:
-            st.error("Enter a payer id.")
-        elif amount <= 0:
-            st.error("Amount must be greater than 0.")
-        else:
+        problems = {
+            "amount": "" if amount > 0 else "Amount must be greater than 0.",
+            "payer": "" if payer_id else "A payer is required.",
+            "merchant": "" if str(merchant_id).strip() else "A merchant is required.",
+            "when": "",
+        }
+        first = _first_payment(bundle, payer_id) if payer_id else None
+        if first is not None and pd.Timestamp(when) < pd.Timestamp(first):
+            problems["when"] = (
+                "This date is before the payer's first payment "
+                f"({format_when(first)})."
+            )
+        _inline(amount_msg, problems["amount"])
+        _inline(payer_msg, problems["payer"])
+        _inline(merchant_msg, problems["merchant"])
+        _inline(when_msg, problems["when"])
+        if not any(problems.values()):
             category, merchant_wilaya, registered = merchant_fields(bundle, merchant_id)
             stamp = pd.Timestamp(when)
             payment = {
@@ -148,12 +224,13 @@ def render() -> None:
             if coords is not None:
                 payment["tx_latitude"], payment["tx_longitude"] = coords
             history = history_before(bundle, payer_id, merchant_id, stamp)
-            result = score_payment(payment, history)
-            log_decision(result, payment)
+            with st.spinner("Scoring this payment"):
+                result = score_payment(payment, history)
+                log_decision(result, payment)
             st.session_state["last_score"] = result
 
     if "last_score" in st.session_state:
         show_decision(st.session_state["last_score"])
 
 
-render()
+guard(render)

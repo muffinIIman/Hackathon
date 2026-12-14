@@ -6,8 +6,13 @@ headless = true
 
 [client]
 showSidebarNavigation = false
+showErrorDetails = "none"
 showErrorLinks = "false"
-toolbarMode = "viewer"
+toolbarMode = "minimal"
+disableDataExport = true
+
+[ui]
+hideTopBar = true
 
 [theme]
 base = "dark"

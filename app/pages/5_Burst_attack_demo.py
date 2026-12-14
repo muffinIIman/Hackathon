@@ -12,13 +12,9 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app.common import DECISION_COLOR, icon_path
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="Burst attack demo",
-    page_icon=icon_path("nav_burst"),
-    layout="wide",
-)
+configure_page("Burst attack demo")
 
 from app.burst_demo import (
     burst_amounts,
@@ -29,7 +25,7 @@ from app.burst_demo import (
     unused_merchant,
     usual_device,
 )
-from app.common import section_title, shell
+from app.common import DECISION_COLOR, format_when, guard, money, section_title, shell
 
 
 def _rules_html(rules: list[dict]) -> str:
@@ -54,11 +50,11 @@ def timeline_html(rows: list[dict]) -> str:
         reasons = "".join(
             f'<span class="chip grey">{escape(text)}</span>' for text in row["reasons"][:3]
         )
-        when = pd.Timestamp(row["time"]).strftime("%H:%M:%S")
+        when = format_when(row["time"], seconds=True)
         blocks.append(
             '<div class="burst-line">'
-            f'<div class="mono">{when}</div>'
-            f'<div>{row["amount"]:,.0f} DZD</div>'
+            f'<div class="mono">{escape(when)}</div>'
+            f'<div>{escape(money(row["amount"]))}</div>'
             f'<div class="mono">{row["score"]:.4f}</div>'
             f'<div class="decision-word" style="color:{color};font-size:0.95rem">'
             f'{escape(str(row["decision"]).upper())}</div>'
@@ -79,8 +75,12 @@ def _plan(raw: pd.DataFrame, payer_id: str, merchant_id: str, n: int, gap: int, 
     }
 
 
-def _play(raw: pd.DataFrame, plan: dict, device_id: str, slot) -> list[dict]:
+def _play(raw: pd.DataFrame, plan: dict, device_id: str, slot, progress) -> list[dict]:
+    total = len(plan["amounts"])
+
     def _show(rows: list[dict]) -> None:
+        done = len(rows)
+        progress.progress(done / total, text=f"Payment {done} of {total}")
         slot.markdown(timeline_html(rows), unsafe_allow_html=True)
 
     return score_burst(
@@ -111,17 +111,57 @@ def render() -> None:
             '<div class="prose">Both buttons use the same amounts and the same times. '
             "Each attack payment uses a device this payer has never used. "
             "The control repeats their usual device. "
-            "Each payment is scored from the stored history plus the earlier payments "
-            "in this burst, then logged on this laptop with the flag demo.</div>",
+            "Each payment is scored from this payer's history plus the earlier payments "
+            "in this burst, then saved in the local log.</div>",
             unsafe_allow_html=True,
         )
         payer_col, count_col, gap_col = st.columns(3)
-        payer_id = payer_col.selectbox("Payer", payers, index=payer_index)
-        n = int(count_col.number_input("Payments", min_value=2, max_value=12, value=6, step=1))
-        gap = int(gap_col.number_input("Gap (seconds)", min_value=1, max_value=600, value=90, step=10))
+        payer_id = payer_col.selectbox(
+            "Payer", payers, index=payer_index, key="burst_payer", persist_state="session"
+        )
+        n = int(
+            count_col.number_input(
+                "Payments",
+                min_value=2,
+                max_value=12,
+                value=6,
+                step=1,
+                key="burst_n",
+                persist_state="session",
+            )
+        )
+        gap = int(
+            gap_col.number_input(
+                "Gap (seconds)",
+                min_value=1,
+                max_value=600,
+                value=90,
+                step=10,
+                key="burst_gap",
+                persist_state="session",
+            )
+        )
         low_col, high_col, merchant_col = st.columns(3)
-        low = float(low_col.number_input("Amount from (DZD)", min_value=1.0, value=200.0, step=50.0))
-        high = float(high_col.number_input("Amount to (DZD)", min_value=1.0, value=1500.0, step=50.0))
+        low = float(
+            low_col.number_input(
+                "Amount from (DZD)",
+                min_value=1.0,
+                value=200.0,
+                step=50.0,
+                key="burst_low",
+                persist_state="session",
+            )
+        )
+        high = float(
+            high_col.number_input(
+                "Amount to (DZD)",
+                min_value=1.0,
+                value=1500.0,
+                step=50.0,
+                key="burst_high",
+                persist_state="session",
+            )
+        )
         try:
             suggested_merchant = unused_merchant(raw, payer_id)
         except ValueError:
@@ -136,10 +176,18 @@ def render() -> None:
             bundle["merchants"],
             index=merchant_index,
             key=f"burst_merchant_{payer_id}",
+            persist_state="session",
         )
+        running = bool(st.session_state.get("burst_running"))
         launch_col, usual_col = st.columns(2)
-        launch = launch_col.button("Launch burst attack", type="primary", width="stretch")
-        usual = usual_col.button("Same burst from the usual device", width="stretch")
+        launch = launch_col.button(
+            "Launch burst attack", type="primary", width="stretch", disabled=running
+        )
+        usual = usual_col.button(
+            "Same burst from the usual device", width="stretch", disabled=running
+        )
+        has_results = "burst_new" in st.session_state or "burst_usual" in st.session_state
+        clear = st.button("Clear results", width="content", disabled=running or not has_results)
 
     if low <= 0 or high < low:
         st.error("The amount range must start above 0 and end at or above the start.")
@@ -148,42 +196,54 @@ def render() -> None:
 
     plan = _plan(raw, payer_id, merchant_id, n, gap, low, high)
     signature = (payer_id, merchant_id, n, gap, low, high)
-    if st.session_state.get("burst_sig") != signature:
+    if st.session_state.get("burst_sig") != signature and not st.session_state.get("burst_running"):
         st.session_state.pop("burst_new", None)
         st.session_state.pop("burst_usual", None)
     st.session_state["burst_sig"] = signature
+    if clear:
+        st.session_state.pop("burst_new", None)
+        st.session_state.pop("burst_usual", None)
+        st.rerun()
+    if launch:
+        st.session_state["burst_running"] = "new"
+        st.rerun()
+    if usual:
+        st.session_state["burst_running"] = "usual"
+        st.rerun()
+
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
             section_title("New device")
+            new_progress = st.empty()
             new_slot = st.empty()
     with right:
         with st.container(border=True):
             section_title("Usual device")
+            usual_progress = st.empty()
             usual_slot = st.empty()
 
-    if launch:
-        try:
-            st.session_state["burst_new"] = _play(
-                raw, plan, unseen_devices(raw, payer_id, n), new_slot
-            )
-            st.session_state["burst_plan_key"] = (payer_id, merchant_id, n, gap, low, high)
-        except ValueError as exc:
-            st.error(str(exc))
-    elif "burst_new" in st.session_state:
+    job = st.session_state.get("burst_running")
+    if "burst_new" in st.session_state and job != "new":
         new_slot.markdown(timeline_html(st.session_state["burst_new"]), unsafe_allow_html=True)
-    else:
+    elif job != "new":
         new_slot.caption("Launch the attack to fill this timeline.")
-
-    if usual:
-        try:
-            st.session_state["burst_usual"] = _play(raw, plan, usual_device(raw, payer_id), usual_slot)
-        except ValueError as exc:
-            st.error(str(exc))
-    elif "burst_usual" in st.session_state:
+    if "burst_usual" in st.session_state and job != "usual":
         usual_slot.markdown(timeline_html(st.session_state["burst_usual"]), unsafe_allow_html=True)
-    else:
+    elif job != "usual":
         usual_slot.caption("The control uses the same amounts and the same times.")
 
+    if job in {"new", "usual"}:
+        slot = new_slot if job == "new" else usual_slot
+        progress = new_progress if job == "new" else usual_progress
+        device = unseen_devices(raw, payer_id, n) if job == "new" else usual_device(raw, payer_id)
+        try:
+            rows = _play(raw, plan, device, slot, progress)
+            st.session_state["burst_new" if job == "new" else "burst_usual"] = rows
+        except ValueError:
+            st.error("This burst could not be scored for the chosen payer.")
+        st.session_state.pop("burst_running", None)
+        st.rerun()
 
-render()
+
+guard(render)

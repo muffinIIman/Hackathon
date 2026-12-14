@@ -11,15 +11,11 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st
 
-from app.common import SCENARIO_LABELS, evaluation, icon_path, payment_clocks
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="Overview",
-    page_icon=icon_path("logo"),
-    layout="wide",
-)
+configure_page("Overview")
 
-from app.common import shell
+from app.common import SCENARIO_LABELS, evaluation, format_when, guard, payment_clocks, shell
 from src.db import list_log_rows
 
 _DECISION_COLOR = {
@@ -43,8 +39,8 @@ def _kpis(report: dict) -> str:
         ("Sent to review", f"{int(decisions['review']['payments']):,}", "#FBBF24", f"{int(decisions['review']['fraud']):,} fraud · {int(decisions['review']['legit']):,} legit"),
         ("Blocked", f"{int(decisions['block']['payments']):,}", "#F87171", f"{100 * model['block_precision']:.1f}% block precision"),
         ("Fraud caught", f"{caught_pct:.1f}%", "#5EEAD4", f"{caught:,} of {fraud_total:,}"),
-        ("False alarms", f"{false_pct:.3f}%", "#FBBF24", f"{false_n:,} of {legit_total:,} legit"),
-        ("PR-AUC", f"{model['pr_auc']:.3f}", "#E2E8F0", f"v1 was {report['v1_pr_auc']:.3f}"),
+        ("False alarms", f"{false_pct:.2f}%", "#FBBF24", f"{false_n:,} of {legit_total:,} legit"),
+        ("PR-AUC", f"{model['pr_auc']:.4f}", "#E2E8F0", f"v1 was {report['v1_pr_auc']:.4f}"),
     ]
     parts = []
     for label, value, color, sub in cards:
@@ -86,6 +82,8 @@ def _distribution(rows: list[dict]) -> str:
         name = str(row.get("decision") or "")
         if name in counts:
             counts[name] += 1
+    if not rows:
+        return '<div class="prose">No scored payments in the local log yet.</div>'
     peak = max(counts.values()) or 1
     lines = []
     for name in ("approve", "review", "block"):
@@ -117,7 +115,7 @@ def _recent(rows: list[dict], clocks: dict[str, str]) -> str:
     lines = []
     for row in latest:
         stamp = clocks.get(str(row["transaction_id"])) or row["scored_at"]
-        when = str(stamp).replace("T", " ")[:16]
+        when = format_when(stamp)
         color = _DECISION_COLOR.get(str(row["decision"]), "#E2E8F0")
         lines.append(
             '<div class="activity-row">'
@@ -167,4 +165,4 @@ def render_home() -> None:
         )
 
 
-render_home()
+guard(render_home)

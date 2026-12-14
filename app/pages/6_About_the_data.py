@@ -10,17 +10,13 @@ if str(ROOT) not in sys.path:
 
 import streamlit as st
 
-from app.common import evaluation, icon_path
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="About the data",
-    page_icon=icon_path("nav_about"),
-    layout="wide",
-)
+configure_page("About the data")
 
 from html import escape
 
-from app.common import shell
+from app.common import evaluation, guard, shell
 from src import config
 
 _COMPARISON = config.PROJECT_ROOT / "models" / "comparison_v1_v2.md"
@@ -53,7 +49,7 @@ def _html_table(rows: list[list[str]]) -> str:
     from html import escape as html_escape
 
     head, body = rows[0], rows[1:]
-    parts = ["<table class='pct'><thead><tr>"]
+    parts = ["<div class='table-scroll'><table class='pct'><thead><tr>"]
     for index, cell in enumerate(head):
         kind = "num" if index else ""
         parts.append(f"<th class='{kind}'>{html_escape(cell.replace('`', ''))}</th>")
@@ -64,7 +60,7 @@ def _html_table(rows: list[list[str]]) -> str:
             kind = "num" if index else ""
             parts.append(f"<td class='{kind}'>{html_escape(cell.replace('`', ''))}</td>")
         parts.append("</tr>")
-    parts.append("</tbody></table>")
+    parts.append("</tbody></table></div>")
     return "".join(parts)
 
 
@@ -104,7 +100,12 @@ def render() -> None:
                 unsafe_allow_html=True,
             )
 
-    tables = _markdown_tables(_COMPARISON.read_text(encoding="utf-8"))
+    try:
+        comparison = _COMPARISON.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        st.info("The comparison table is not available yet.")
+        return
+    tables = _markdown_tables(comparison)
     titles = ("v1 and v2", "Fraud caught by scenario")
     notes = (
         "Measured on the test period, never used for training. Both sets are synthetic.",
@@ -120,4 +121,4 @@ def render() -> None:
             )
 
 
-render()
+guard(render)

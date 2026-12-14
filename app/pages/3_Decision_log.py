@@ -11,15 +11,11 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app.common import icon_path
+from app.common import configure_page
 
-st.set_page_config(
-    page_title="Decision log",
-    page_icon=icon_path("log"),
-    layout="wide",
-)
+configure_page("Decision log")
 
-from app.common import payment_clocks, section_title, shell
+from app.common import format_when, guard, payment_clocks, section_title, shell
 from src.db import list_log_rows
 from src.explain import reason_text
 
@@ -64,9 +60,23 @@ def _paint_amount(_: object) -> str:
     return _SCORE_STYLE + "; text-align: right"
 
 
-def _clock(stamp: str) -> tuple[str, str]:
-    text = str(stamp).replace("T", " ")
-    return text[:16], text[:10]
+def _clock(stamp: str) -> tuple[str, str, str]:
+    parsed = pd.Timestamp(stamp)
+    if pd.isna(parsed):
+        return "—", "—", ""
+    day_key = parsed.strftime("%Y-%m-%d")
+    day_label = f"{parsed.day} {parsed.strftime('%b %Y')}"
+    return format_when(parsed), day_label, day_key
+
+
+def _clear_filters() -> None:
+    st.session_state["log_decision"] = "All"
+    st.session_state["log_date"] = "All"
+    st.session_state["log_payer"] = ""
+    st.session_state["log_rule"] = "All"
+    st.session_state["log_disposition"] = "All"
+    st.session_state["log_shown"] = 50
+    st.session_state["log_filter_sig"] = ("All", "All", "", "All", "All")
 
 
 def _short_reason(reasons: list) -> tuple[str, str]:
@@ -84,11 +94,12 @@ def render() -> None:
     clocks = payment_clocks()
     built = []
     for row in rows:
-        when, day = _clock(clocks.get(row["transaction_id"]) or row["scored_at"])
+        when, day_label, day_key = _clock(clocks.get(row["transaction_id"]) or row["scored_at"])
         short, full = _short_reason(row["reasons"])
         built.append(
             {
-                "date": day,
+                "day_key": day_key,
+                "day_label": day_label,
                 "Time": when,
                 "Payer": row["payer_id"],
                 "Amount": f"{float(row['amount_dzd']):,.2f} DZD",
@@ -108,24 +119,45 @@ def render() -> None:
         if frame.empty:
             with header.container():
                 section_title("Decision log")
-            st.info("The decision log is empty. Score a payment or run the seed.")
+            st.info("The decision log is empty.")
             return
 
+        day_order = (
+            frame.loc[:, ["day_key", "day_label"]]
+            .drop_duplicates()
+            .sort_values("day_key")
+        )
+        day_labels = [label for label in day_order["day_label"].tolist() if label and label != "—"]
+        date_options = ["All", *day_labels]
+        if st.session_state.get("log_date") not in date_options:
+            st.session_state["log_date"] = "All"
+
         filters = st.columns(5)
-        decision = filters[0].selectbox("Decision", ["All", "approve", "review", "block"])
-        date_choice = filters[1].selectbox("Date", ["All", *sorted(frame["date"].unique())])
-        payer = filters[2].text_input("Payer")
-        rule = filters[3].selectbox("Rule fired", ["All", *_RULES])
+        decision = filters[0].selectbox(
+            "Decision",
+            ["All", "approve", "review", "block"],
+            key="log_decision",
+            persist_state="session",
+        )
+        date_choice = filters[1].selectbox(
+            "Date", date_options, key="log_date", persist_state="session"
+        )
+        payer = filters[2].text_input("Payer", key="log_payer", persist_state="session")
+        rule = filters[3].selectbox(
+            "Rule fired", ["All", *_RULES], key="log_rule", persist_state="session"
+        )
         disposition = filters[4].selectbox(
             "Disposition",
             ["All", "none", "confirmed_fraud", "legitimate", "escalated"],
+            key="log_disposition",
+            persist_state="session",
         )
 
         view = frame
         if decision != "All":
             view = view.loc[view["Decision"] == decision]
         if date_choice != "All":
-            view = view.loc[view["date"] == date_choice]
+            view = view.loc[view["day_label"] == date_choice]
         if payer.strip():
             view = view.loc[view["Payer"].str.contains(payer.strip(), regex=False)]
         if rule != "All":
@@ -135,15 +167,23 @@ def render() -> None:
         elif disposition != "All":
             view = view.loc[view["disposition"] == disposition]
 
-        shown = view.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Reason", "Analyst"]]
+        signature = (decision, date_choice, payer.strip(), rule, disposition)
+        if st.session_state.get("log_filter_sig") != signature:
+            st.session_state["log_shown"] = 50
+        st.session_state["log_filter_sig"] = signature
+        limit = int(st.session_state.get("log_shown", 50))
+        visible = view.iloc[:limit]
+        shown = visible.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Reason", "Analyst"]]
         download = view.loc[
             :,
             ["Time", "Payer", "Amount", "Score", "Decision", "Reason full", "Analyst", "Scored at"],
         ].rename(columns={"Reason full": "Reason"})
         with header.container():
-            title_col, download_col = st.columns([3, 1], vertical_alignment="center")
+            title_col, clear_col, download_col = st.columns([2.2, 1, 1], vertical_alignment="center")
             with title_col:
-                section_title(f"Decision log · {len(shown):,}")
+                section_title(f"Decision log · {len(view):,}")
+            with clear_col:
+                st.button("Clear filters", width="stretch", on_click=_clear_filters)
             with download_col:
                 st.download_button(
                     "Download CSV",
@@ -152,6 +192,10 @@ def render() -> None:
                     mime="text/csv",
                     width="stretch",
                 )
+        if view.empty:
+            st.info("No rows match these filters.")
+            return
+        st.caption(f"Showing {len(shown):,} of {len(view):,}")
         pd.set_option("styler.render.max_elements", max(int(shown.size), 1))
         styled = (
             shown.style.map(_paint_decision, subset=["Decision"])
@@ -160,6 +204,10 @@ def render() -> None:
             .map(_paint_analyst, subset=["Analyst"])
         )
         st.dataframe(styled, hide_index=True, height=560, width="stretch")
+        if len(view) > len(shown):
+            if st.button("Show 50 more", width="content"):
+                st.session_state["log_shown"] = limit + 50
+                st.rerun()
 
 
-render()
+guard(render)

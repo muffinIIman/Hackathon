@@ -25,6 +25,7 @@ from src.scoring import _day_index, _load_artifacts
 from src.wilaya_data import WILAYA_CENTROIDS
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+FAVICON = ASSETS / "logo.png"
 DECISION_COLOR = {
     "approve": "#34D399",
     "review": "#FBBF24",
@@ -79,11 +80,13 @@ def inject_css() -> None:
         [data-testid="stHeader"] {
           font-family: system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
         }
-        [data-testid="stHeader"] { background: #0B1220; }
-        [data-testid="stDecoration"] { display: none; }
+        [data-testid="stHeader"],
+        [data-testid="stToolbar"],
+        [data-testid="stDecoration"] { display: none !important; height: 0 !important; }
+        #MainMenu { visibility: hidden; }
         [data-testid="stMain"] .block-container,
         [data-testid="stMainBlockContainer"] {
-          padding-top: 5.25rem; padding-bottom: 2.2rem;
+          padding-top: 1.5rem; padding-bottom: 3.4rem;
           padding-left: 1.25rem; padding-right: 1.25rem;
         }
         [data-testid="stMain"] [data-testid="stHorizontalBlock"] { gap: 16px; }
@@ -92,23 +95,33 @@ def inject_css() -> None:
         [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 6px; }
         .side-brand { font-size: 1.02rem; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
         .side-sub { color: #64748B; font-size: 0.75rem; margin-top: 2px; }
-        .nav-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 0; }
-        .nav-row { display: flex; align-items: center; justify-content: flex-start; gap: 10px;
-                   box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 14px;
-                   border: 1px solid transparent; border-radius: 12px; color: #E2E8F0;
-                   text-decoration: none; font-weight: 600; font-size: 0.92rem; line-height: 1.2; }
-        .nav-row .nav-label { text-align: left; }
-        .nav-row .nav-icon { width: 20px; height: 20px; flex: 0 0 20px; }
-        .nav-row:hover { background: #111A2E; color: #E2E8F0; text-decoration: none; }
-        .nav-row.active { background: #134E4A; color: #5EEAD4; border-color: #14B8A6; }
-        [data-testid="stSidebar"] a.nav-row,
-        [data-testid="stSidebar"] a.nav-row:visited { color: #E2E8F0; text-decoration: none; }
-        [data-testid="stSidebar"] a.nav-row.active,
-        [data-testid="stSidebar"] a.nav-row.active:visited { color: #5EEAD4; }
-        .nav-badge { display: inline-flex; align-items: center; justify-content: center;
-                     margin-left: auto; background: #3F2E12; color: #FBBF24;
-                     border-radius: 999px; min-width: 22px; height: 22px; padding: 0 8px;
-                     font-weight: 700; font-size: 0.75rem; }
+        [data-testid="stSidebar"] [data-testid="stPageLink"] { width: 100%; }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] {
+          display: flex !important; align-items: center; justify-content: flex-start;
+          gap: 10px; box-sizing: border-box; width: 100%; min-height: 44px;
+          padding: 0 14px !important; margin: 0 0 4px;
+          border: 1px solid transparent; border-radius: 12px;
+          background: transparent; color: #E2E8F0 !important;
+          font-weight: 600; font-size: 0.92rem; line-height: 1.2; text-align: left;
+          text-decoration: none !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]::before {
+          content: ""; width: 20px; height: 20px; flex: 0 0 20px;
+          background-position: center; background-repeat: no-repeat; background-size: contain;
+        }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] > span { flex: 1 1 auto; text-align: left; }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] p { margin: 0; color: inherit !important; text-align: left; }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]:hover {
+          background: #111A2E; color: #E2E8F0 !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"][aria-current="page"] {
+          background: #134E4A; color: #5EEAD4 !important; border-color: #14B8A6;
+        }
+        .table-scroll { overflow-x: auto; max-width: 100%; }
+        [data-testid="stDataFrame"] { overflow-x: auto; }
+        .app-footer { position: fixed; right: 16px; bottom: 8px; z-index: 20;
+                      color: #64748B; font-size: 0.75rem; pointer-events: none; }
+        .field-error { color: #F87171; font-size: 0.82rem; margin: 2px 0 6px; }
         .offline-card { margin-top: 22px; background: #111A2E; border: 1px solid #243049;
                         border-radius: 12px; padding: 16px 16px; color: #94A3B8;
                         font-size: 0.82rem; line-height: 1.5; }
@@ -334,37 +347,88 @@ def payment_clocks() -> dict[str, str]:
     return {str(tid): "" if stamp is None else str(stamp) for tid, stamp in rows}
 
 
-def _nav_svg(filename: str) -> str:
-    svg = (ASSETS / filename).read_text(encoding="utf-8").strip()
-    if svg.startswith("<svg "):
-        svg = '<svg class="nav-icon" ' + svg[len("<svg ") :]
-    return svg
+def configure_page(name: str) -> None:
+    """First Streamlit call on a page: title, wide layout, local favicon."""
+    st.set_page_config(
+        page_title=f"{name} · QR Fraud Console",
+        page_icon=str(FAVICON),
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+
+
+def guard(page) -> None:
+    """Run a page and keep a Python traceback off the screen."""
+    try:
+        page()
+    except FileNotFoundError:
+        inject_css()
+        st.error("The saved model is not available. Restore it, then open the console again.")
+    except Exception:
+        inject_css()
+        st.error("This page could not finish. The details stayed on this laptop.")
+
+
+def money(value: float) -> str:
+    return f"{float(value):,.2f} DZD"
+
+
+def score_text(value: float) -> str:
+    return f"{float(value):.4f}"
+
+
+def format_when(value, seconds: bool = False) -> str:
+    stamp = pd.Timestamp(value)
+    if pd.isna(stamp):
+        return "—"
+    clock = stamp.strftime("%H:%M:%S" if seconds else "%H:%M")
+    return f"{stamp.day} {stamp.strftime('%b %Y')}, {clock}"
+
+
+def _svg_uri(filename: str) -> str:
+    raw = (ASSETS / filename).read_text(encoding="utf-8")
+    encoded = "".join(
+        char if char.isalnum() or char in "-_.~" else f"%{ord(char):02X}" for char in raw
+    )
+    return "data:image/svg+xml," + encoded
 
 
 def _page_href(script: str) -> str:
     if script == "Home.py":
-        return "/"
+        return ""
     stem = Path(script).stem
     prefix, _, rest = stem.partition("_")
     if prefix.isdigit() and rest:
         stem = rest
-    return f"/{stem}"
+    return stem
 
 
 def _sidebar(page_id: str) -> None:
     show_demo = bool(st.session_state.get("show_demo_cases", True))
     open_reviews = len(visible_reviews(show_demo))
-    rows = []
-    for key, label, icon_file, path in NAV:
-        active = " active" if key == page_id else ""
-        badge = f'<span class="nav-badge">{open_reviews}</span>' if key == "queue" else ""
-        rows.append(
-            f'<a class="nav-row{active}" href="{_page_href(path)}">'
-            f"{_nav_svg(icon_file)}"
-            f'<span class="nav-label">{escape(label)}</span>'
-            f"{badge}</a>"
+    rules = []
+    for key, _label, icon_file, script in NAV:
+        href = _page_href(script)
+        uri = _svg_uri(icon_file)
+        rules.append(
+            f'[data-testid="stSidebar"] a[href="{href}"]::before '
+            f'{{ background-image: url("{uri}"); }}'
+        )
+        if key == page_id:
+            rules.append(
+                f'[data-testid="stSidebar"] a[href="{href}"] '
+                "{ background: #134E4A; color: #5EEAD4 !important; border-color: #14B8A6; }"
+            )
+    if open_reviews:
+        rules.append(
+            '[data-testid="stSidebar"] a[href="Analyst_queue"]::after {'
+            f'content: "{int(open_reviews)}"; margin-left: auto; display: inline-flex; '
+            "align-items: center; justify-content: center; min-width: 22px; height: 22px; "
+            "padding: 0 8px; border-radius: 999px; background: #3F2E12; color: #FBBF24; "
+            "font-weight: 700; font-size: 0.75rem; }"
         )
     with st.sidebar:
+        st.markdown(f"<style>{''.join(rules)}</style>", unsafe_allow_html=True)
         mark, name = st.columns([0.28, 0.72], vertical_alignment="center")
         with mark:
             st.image(str(icon_path("logo")), width=42)
@@ -374,7 +438,8 @@ def _sidebar(page_id: str) -> None:
                 '<div class="side-sub">Instant payments · DZD</div>',
                 unsafe_allow_html=True,
             )
-        st.markdown(f'<nav class="nav-list">{"".join(rows)}</nav>', unsafe_allow_html=True)
+        for _key, label, _icon_file, script in NAV:
+            st.page_link(script, label=label, width="stretch")
         st.markdown(
             '<div class="offline-card"><strong>Running offline</strong>'
             "All scoring local<br>0 network calls</div>",
@@ -385,7 +450,8 @@ def _sidebar(page_id: str) -> None:
 def shell(page_id: str, title: str, subtitle: str) -> dict:
     """Sidebar, one-line page header, and the cached model runtime."""
     inject_css()
-    bundle = runtime()
+    with st.spinner("Loading the console"):
+        bundle = runtime()
     _sidebar(page_id)
     st.markdown(
         '<div class="page-head">'
@@ -397,6 +463,11 @@ def shell(page_id: str, title: str, subtitle: str) -> dict:
         '<span class="pill synth">SYNTHETIC DATA</span>'
         f'<span class="pill mono">model {escape(bundle["version"])}</span>'
         "</div></div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="app-footer">QR Fraud Console · model {escape(bundle["version"])}'
+        " · synthetic data · runs offline</div>",
         unsafe_allow_html=True,
     )
     return bundle
@@ -512,11 +583,17 @@ def show_decision(result: dict) -> None:
         with middle:
             st.markdown(
                 '<div class="fraud-score-label">Fraud score</div>'
-                f'<div class="fraud-score-value">{float(result["score"]):.6f}</div>',
+                f'<div class="fraud-score-value">{score_text(result["score"])}</div>',
                 unsafe_allow_html=True,
             )
             used = result["thresholds_used"]
             score_gauge(result["score"], used["review_threshold"], used["block_threshold"])
+            latency = result.get("latency_ms")
+            if latency is not None:
+                st.markdown(
+                    f'<div class="gauge-note">Scored in {float(latency):.0f} ms</div>',
+                    unsafe_allow_html=True,
+                )
         with right:
             st.markdown('<div class="fraud-score-label">Why</div>', unsafe_allow_html=True)
             reason_bars(result["reasons"])
@@ -581,10 +658,10 @@ def payer_snapshot(bundle: dict, payer_id: str, before: pd.Timestamp) -> dict:
     recent = past.sort_values("timestamp").tail(10).iloc[::-1]
     table = pd.DataFrame(
         {
-            "date": recent["timestamp"].dt.strftime("%Y-%m-%d %H:%M"),
-            "amount": recent["amount_dzd"].astype(float).round(0),
-            "merchant": recent["merchant_id"].astype(str),
-            "category": recent["merchant_category"].astype(str),
+            "date": [format_when(stamp) for stamp in recent["timestamp"]],
+            "amount": [money(value) for value in recent["amount_dzd"]],
+            "merchant": recent["merchant_id"].astype(str).tolist(),
+            "category": recent["merchant_category"].astype(str).tolist(),
         }
     )
     return {

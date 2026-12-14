@@ -3,10 +3,14 @@
 Scores days 76–90 with the saved model, preprocess.json and thresholds.json,
 then applies the saved rule severities. The model and the rules are not
 modified. This writes the v2 report and leaves models/test_metrics_v1.json
-untouched, then writes models/comparison_v1_v2.md.
+untouched, then writes models/comparison_v1_v2.md and models/test_curve_v2.json
+(the test precision-recall curve, about 200 points, and the two saved thresholds).
 
 Run (local CPU, project venv):
     python -m src.evaluate
+
+Refresh only the curve, without rewriting the metrics report:
+    python -c "from src.evaluate import save_test_curve; save_test_curve()"
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ from src import config
 from src.features import FEATURE_COLUMNS
 from src.model_io import load_model, prepare_features
 from src.rules import apply_rules_vectorized, load_rule_severities
+from src.thresholds import TRADEOFF_RECALLS
 from src.train_baseline import SCENARIOS
 
 _DECISIONS = ("approve", "review", "block")
@@ -29,6 +34,12 @@ _RANK = {"approve": 0, "review": 1, "block": 2}
 _OUT = config.MODELS_DIR / "test_metrics_v2.json"
 _V1_OUT = config.MODELS_DIR / "test_metrics_v1.json"
 _COMPARISON = config.MODELS_DIR / "comparison_v1_v2.md"
+_CURVE_OUT = config.MODELS_DIR / "test_curve_v2.json"
+_CURVE_TARGET = 200
+_SCORE_FILES = (
+    config.MODELS_DIR / "test_scores_v2.npz",
+    config.PROCESSED_DIR / "test_scores_v2.npz",
+)
 
 
 def _day_index(timestamps: pd.Series) -> pd.Series:
@@ -202,6 +213,238 @@ def _operating_point(
     }
 
 
+def _pr_curve(scores: np.ndarray, y: np.ndarray) -> dict[str, np.ndarray]:
+    """One row per distinct score. ``flagged`` counts payments with score >= threshold."""
+    order = np.argsort(scores, kind="mergesort")
+    ordered = scores[order]
+    fraud = (y[order] == 1).astype(np.int64)
+    suffix_tp = np.cumsum(fraud[::-1])[::-1]
+    suffix_n = np.arange(len(ordered), 0, -1)
+    thresholds, first = np.unique(ordered, return_index=True)
+    tp = suffix_tp[first]
+    flagged = suffix_n[first]
+    precision = np.divide(tp, flagged, out=np.zeros(len(thresholds)), where=flagged > 0)
+    n_fraud = int(fraud.sum())
+    recall = tp / n_fraud if n_fraud else np.zeros(len(thresholds))
+    return {
+        "threshold": thresholds,
+        "tp": tp,
+        "flagged": flagged,
+        "precision": precision,
+        "recall": recall,
+    }
+
+
+def _select_indexes(n: int, anchors: list[int | None], target: int) -> np.ndarray:
+    keep = sorted({int(i) for i in anchors if i is not None and 0 <= int(i) < n})
+    if n <= target:
+        return np.arange(n)
+    budget = max(target - len(keep), 2)
+    grid = np.linspace(0, n - 1, budget).round().astype(int)
+    return np.unique(np.concatenate([grid, np.asarray(keep, dtype=int)]))
+
+
+def _cutoff_point(
+    curve: dict[str, np.ndarray],
+    n_fraud: int,
+    cutoff: float,
+) -> tuple[dict[str, Any], int | None]:
+    """Precision and recall for every test score at or above ``cutoff``."""
+    thresholds = curve["threshold"]
+    idx = int(np.searchsorted(thresholds, cutoff, side="left"))
+    if idx >= len(thresholds):
+        return {
+            "threshold": float(cutoff),
+            "precision": None,
+            "recall": 0.0,
+            "flagged": 0,
+            "fraud": 0,
+            "legit": 0,
+            "missed_fraud": n_fraud,
+        }, None
+    tp = int(curve["tp"][idx])
+    flagged = int(curve["flagged"][idx])
+    return {
+        "threshold": float(cutoff),
+        "precision": float(curve["precision"][idx]),
+        "recall": float(curve["recall"][idx]),
+        "flagged": flagged,
+        "fraud": tp,
+        "legit": flagged - tp,
+        "missed_fraud": n_fraud - tp,
+    }, idx
+
+
+def _tradeoff_from_curve(
+    curve: dict[str, np.ndarray],
+    n_fraud: int,
+    target: float,
+) -> tuple[dict[str, Any], int | None]:
+    """Highest threshold whose recall is still at least ``target``."""
+    ok = curve["recall"] >= target
+    if not bool(np.any(ok)):
+        return {"target_recall": float(target), "reached": False}, None
+    idx = int(np.flatnonzero(ok)[np.argmax(curve["threshold"][ok])])
+    tp = int(curve["tp"][idx])
+    flagged = int(curve["flagged"][idx])
+    return {
+        "target_recall": float(target),
+        "reached": True,
+        "threshold": float(curve["threshold"][idx]),
+        "achieved_recall": tp / n_fraud,
+        "flagged": flagged,
+        "false_alarms": flagged - tp,
+        "missed_fraud": n_fraud - tp,
+    }, idx
+
+
+def build_test_curve(
+    y: np.ndarray,
+    scores: np.ndarray,
+    review: float,
+    block: float,
+    model_version: str,
+) -> dict[str, Any]:
+    """Downsample the test precision-recall curve and mark the two thresholds.
+
+    Recall targets are 85, 90, 95 and 98 percent. Each trade-off row is the
+    highest score that still reaches that recall on these labels.
+    """
+    y = np.asarray(y)
+    scores = np.asarray(scores, dtype=float)
+    if len(y) != len(scores):
+        raise RuntimeError("Scores and labels have different lengths.")
+    n_fraud = int((y == 1).sum())
+    if n_fraud == 0:
+        raise RuntimeError("Test curve needs at least one fraud label.")
+    curve = _pr_curve(scores, y)
+    review_point, review_idx = _cutoff_point(curve, n_fraud, float(review))
+    block_point, block_idx = _cutoff_point(curve, n_fraud, float(block))
+    tradeoff: list[dict[str, Any]] = []
+    trade_idx: list[int] = []
+    for target in TRADEOFF_RECALLS:
+        row, idx = _tradeoff_from_curve(curve, n_fraud, float(target))
+        tradeoff.append(row)
+        if idx is not None:
+            trade_idx.append(idx)
+    chosen = _select_indexes(
+        len(curve["threshold"]),
+        [0, len(curve["threshold"]) - 1, review_idx, block_idx, *trade_idx],
+        _CURVE_TARGET,
+    )
+    points = [
+        {
+            "threshold": float(curve["threshold"][i]),
+            "precision": float(curve["precision"][i]),
+            "recall": float(curve["recall"][i]),
+        }
+        for i in chosen
+    ]
+    points.sort(key=lambda row: (row["recall"], -row["threshold"]))
+    return {
+        "model_version": model_version,
+        "evaluated_on": "test days 76-90",
+        "n_scores": int(len(scores)),
+        "n_points_full": int(len(curve["threshold"])),
+        "n_points": len(points),
+        "points": points,
+        "operating_points": {"review": review_point, "block": block_point},
+        "tradeoff": tradeoff,
+    }
+
+
+def _write_curve_file(payload: dict[str, Any]) -> None:
+    _CURVE_OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _saved_test_scores(test: pd.DataFrame) -> np.ndarray | None:
+    """Scores already stored for these test rows, or None."""
+    ids = test["transaction_id"].astype(str).to_numpy()
+    for path in _SCORE_FILES:
+        if not path.is_file():
+            continue
+        blob = np.load(path, allow_pickle=False)
+        if "scores" not in blob.files:
+            continue
+        scores = np.asarray(blob["scores"], dtype=float)
+        if "transaction_id" in blob.files:
+            saved_ids = np.asarray(blob["transaction_id"]).astype(str)
+            if len(saved_ids) != len(ids) or not np.array_equal(saved_ids, ids):
+                continue
+        if len(scores) != len(test):
+            continue
+        return scores
+    return None
+
+
+def _score_test_rows(test: pd.DataFrame) -> np.ndarray:
+    saved = _saved_test_scores(test)
+    if saved is not None:
+        return saved
+    model, preprocess = load_model()
+    version = config.MODEL_VERSION_TXT.read_text(encoding="utf-8").strip()
+    if preprocess["model_version"] != version:
+        raise RuntimeError(
+            f"preprocess.json model_version {preprocess['model_version']!r} "
+            f"does not match {version!r}."
+        )
+    return model.predict_proba(prepare_features(test, preprocess))[:, 1]
+
+
+def _require_curve_matches_saved_metrics(payload: dict[str, Any]) -> None:
+    """Refuse to publish a curve that disagrees with the saved test report."""
+    saved = json.loads(_OUT.read_text(encoding="utf-8"))
+    alone = saved["model_alone"]
+    used = saved["thresholds_used"]
+    review = payload["operating_points"]["review"]
+    block = payload["operating_points"]["block"]
+    problems: list[str] = []
+    if abs(float(review["threshold"]) - float(used["review_threshold"])) > 1e-12:
+        problems.append("review threshold")
+    if abs(float(block["threshold"]) - float(used["block_threshold"])) > 1e-12:
+        problems.append("block threshold")
+    review_flagged = int(alone["decisions"]["review"]["payments"]) + int(
+        alone["decisions"]["block"]["payments"]
+    )
+    review_fraud = int(alone["decisions"]["review"]["fraud"]) + int(alone["decisions"]["block"]["fraud"])
+    if int(review["flagged"]) != review_flagged or int(review["fraud"]) != review_fraud:
+        problems.append(
+            f"review operating point (curve {review['flagged']} flagged / {review['fraud']} fraud, "
+            f"report {review_flagged} flagged / {review_fraud} fraud)"
+        )
+    block_flagged = int(alone["decisions"]["block"]["payments"])
+    block_fraud = int(alone["decisions"]["block"]["fraud"])
+    if int(block["flagged"]) != block_flagged or int(block["fraud"]) != block_fraud:
+        problems.append(
+            f"block operating point (curve {block['flagged']} flagged / {block['fraud']} fraud, "
+            f"report {block_flagged} flagged / {block_fraud} fraud)"
+        )
+    if problems:
+        raise RuntimeError(
+            "Test curve does not match models/test_metrics_v2.json ("
+            + "; ".join(problems)
+            + "). The curve file was not written."
+        )
+
+
+def save_test_curve() -> dict[str, Any]:
+    """Write models/test_curve_v2.json and leave the metrics report untouched.
+
+    Uses saved test scores when ``test_scores_v2.npz`` matches the test
+    transaction ids. Otherwise the frozen model is scored on days 76–90.
+    Thresholds and rules are read, not changed.
+    """
+    version = config.MODEL_VERSION_TXT.read_text(encoding="utf-8").strip()
+    review, block = _load_saved_cutoffs(version)
+    _dataset, test = _load_test()
+    y = test["is_fraud"].to_numpy(dtype=int)
+    scores = _score_test_rows(test)
+    payload = build_test_curve(y, scores, review, block, version)
+    _require_curve_matches_saved_metrics(payload)
+    _write_curve_file(payload)
+    return payload
+
+
 def evaluate_test() -> dict[str, Any]:
     """Score days 76–90. Thresholds and rules stay as saved."""
     model, preprocess = load_model()
@@ -243,6 +486,7 @@ def evaluate_test() -> dict[str, Any]:
         "rules_review_where_model_approved": _reviews_where_model_approved(y, model_rank, fired),
     }
     _OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    _write_curve_file(build_test_curve(y, scores, review, block, version))
     return payload
 
 
@@ -454,6 +698,7 @@ def main() -> None:
     _COMPARISON.write_text(markdown, encoding="utf-8")
     _print_comparison(markdown)
     print(f"Saved: {_OUT}")
+    print(f"Saved: {_CURVE_OUT}")
     print(f"Saved: {_COMPARISON}")
 
 

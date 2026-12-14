@@ -159,6 +159,9 @@ def inject_css() -> None:
                       align-items: start; padding: 10px 0; border-bottom: 1px solid #1E293B; }
         .burst-alert { background: #3F2E12; color: #FBBF24; border: 1px solid #92400E;
                        border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-weight: 700; }
+        .notice { background: #111A2E; color: #E2E8F0; border: 1px solid #243049;
+                  border-left: 4px solid #FBBF24; border-radius: 12px;
+                  padding: 12px 16px; font-size: 0.92rem; line-height: 1.45; }
         .rule-hot { color: #FBBF24; font-weight: 700; }
         .rule-quiet { color: #94A3B8; }
         [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] {
@@ -373,6 +376,13 @@ def evaluation() -> dict:
     previous = json.loads((config.PROJECT_ROOT / "models" / "test_metrics_v1.json").read_text(encoding="utf-8"))
     current["v1_pr_auc"] = float(previous["model_alone"]["pr_auc"])
     return current
+
+
+@st.cache_resource
+def test_curve() -> dict:
+    """Saved test precision-recall curve. Read only; nothing is rescored."""
+    path = config.PROJECT_ROOT / "models" / "test_curve_v2.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def payer_snapshot(bundle: dict, payer_id: str, before: pd.Timestamp) -> dict:

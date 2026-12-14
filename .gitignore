@@ -7,3 +7,4 @@ __pycache__/
 data/processed/features.pkl
 data/processed/category_stats.pkl
 data/processed/single_feature_eval.json
+.env

@@ -9,14 +9,14 @@
 
 ## 1. Scope
 
-- Rows: 208,015 transactions
-- Payers: 4,997 synthetic accounts
+- Rows: 208,010 transactions
+- Payers: 4,993 synthetic accounts
 - Merchants: 1,500 synthetic merchants (every wilaya
   with at least one payer is guaranteed ≥2
   merchants)
 - Window: 2026-09-15 to 2026-12-13 (90 days)
-- Fraud rate: 0.8946% (target ~0.8%)
-- Legit same-wilaya rate: 83.86% (realism target 80-85%)
+- Fraud rate: 0.8923% (target ~0.8%)
+- Legit same-wilaya rate: 83.87% (realism target 80-85%)
 
 Dates are abstract markers for day 1..90 of the period. They are not tied to
 any real-world Algerian QR payment traffic.
@@ -63,10 +63,10 @@ the mean ≈ 900 DZD. Electronics and clothing carry a long tail toward
 ~8,000-13,000 DZD.
 
 Actual observed:
-- Median: 649.6 DZD
-- p90: 2,229.0 DZD
-- p99: 9,843.3 DZD
-- Mean: 1,193.4 DZD
+- Median: 649.9 DZD
+- p90: 2,233.3 DZD
+- p99: 9,860.8 DZD
+- Mean: 1,195.8 DZD
 
 ## 5. Seasonality and weekly pattern
 
@@ -79,7 +79,7 @@ Actual observed:
 
 - **burst**: 354
 - **account_takeover**: 240
-- **mule_merchant**: 605
+- **mule_merchant**: 600
 - **tampered_qr**: 240
 - **night_high_amount**: 240
 - **social_engineering**: 220
@@ -92,6 +92,15 @@ Realism knobs that avoid trivially-separable scenarios:
   a favourite merchant and ~70% stay in
   the victim's home wilaya — these scams often target businesses the victim
   uses locally.
+- `night_high_amount`: ~30% pay a
+  merchant the payer has already used, and ~40%
+  pay a merchant in the payer's home wilaya. The rest stay unusual.
+- Eval coverage: each single-payment scenario reserves
+  50 rows for days 61-75
+  and the same number for days 76-90
+  (before the 2% label flip). Bursts reserve 12
+  bursts per window; mule merchants reserve 2
+  spikes per window. This keeps every scenario populated in validation and test.
 These choices mean `is_new_merchant_for_payer` and `wilaya_mismatch` are NOT
 perfect proxies for fraud, so the rules + model have to combine signals.
 
@@ -125,8 +134,8 @@ is kept with a `__label_noise` suffix so the audit can find them.
 |---|---|---|
 | `device_id` | 3.03% | ~3% legit / ~5% fraud (informative). |
 | `device_os` | 3.03% | Follows `device_id`. |
-| `tx_latitude` | 8.05% | ~8% legit / ~12% fraud (informative). |
-| `tx_longitude` | 8.05% | Follows `tx_latitude`. |
+| `tx_latitude` | 8.04% | ~8% legit / ~12% fraud (informative). |
+| `tx_longitude` | 8.04% | Follows `tx_latitude`. |
 
 No other column is missing by design. The audit step
 ([`src/audit.py`](../src/audit.py)) will verify this on the CSV.

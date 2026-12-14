@@ -68,6 +68,21 @@ EXPLORE_LOCAL_BOOST: float = 5.0             # non-favourite picks: 5x weight fo
 SOCIAL_FRAC_KNOWN_MERCHANT: float = 0.40   # social_engineering: 40% at a favourite
 SOCIAL_FRAC_LOCAL: float = 0.70            # social_engineering: 70% at a same-wilaya merchant
 ATO_FRAC_KNOWN_MERCHANT: float = 0.30      # account_takeover: 30% at a favourite
+NIGHT_FRAC_KNOWN_MERCHANT: float = 0.30    # night_high_amount: 30% at a merchant already paid
+NIGHT_FRAC_LOCAL: float = 0.40             # night_high_amount: 40% at a home-wilaya merchant
+# Distinct merchants a payer has already paid are only ~72% local: favourites
+# are ~90% local, but one-off visits elsewhere dilute that set. Unknown night
+# rows are therefore local at this rate so the marginal stays near 40%:
+#   0.30 * 0.72 + 0.70 * 0.26 ≈ 0.40
+NIGHT_UNKNOWN_LOCAL_RATE: float = 0.26
+
+# Before the 2% label flip, every scenario places at least this many fraud rows
+# in validation and the same number in test (15-day windows). 50 leaves margin
+# above the 40 labelled-fraud target after noise. Bursts are 5-8 payments, so
+# 12 bursts/window is at least 60 rows. Mule spikes hit 40-61 payers each.
+MIN_FRAUD_ROWS_PER_EVAL_PERIOD: int = 50
+FRAUD_BURSTS_PER_EVAL_PERIOD: int = 12
+MULE_SPIKES_PER_EVAL_PERIOD: int = 2
 
 # Legit burst look-alikes: ~1% of payers occasionally make 3-6 small top-ups
 # within 10 min from their usual device.

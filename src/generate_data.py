@@ -461,14 +461,28 @@ def _random_time_in_period(
     start_dt: datetime,
     min_day: int = 1,
     max_day: int = None,
+    hour_min: int = 0,
+    hour_max: int = 24,
 ) -> datetime:
     if max_day is None:
         max_day = config.N_DAYS
     day = int(rng.integers(min_day, max_day + 1))
-    hour = int(rng.integers(0, 24))
+    hour = int(rng.integers(hour_min, hour_max))
     minute = int(rng.integers(0, 60))
     second = int(rng.integers(0, 60))
     return start_dt + timedelta(days=day - 1, hours=hour, minutes=minute, seconds=second)
+
+
+def _day_window_for_index(i: int, per_eval: int) -> tuple[int, int]:
+    """Put the first `per_eval` events in validation, the next `per_eval` in
+    test, and the rest in train. Removes the chance that a 15-day window is
+    left thin when events are sprinkled uniformly over 90 days.
+    """
+    if i < per_eval:
+        return config.VAL_DAYS
+    if i < 2 * per_eval:
+        return config.TEST_DAYS
+    return config.TRAIN_DAYS
 
 
 def _generate_fraud_bursts(
@@ -485,10 +499,13 @@ def _generate_fraud_bursts(
         row["merchant_id"]: row for _, row in merchants.iterrows()
     }
     n_bursts = 55  # 55 bursts × ~6 txs ≈ 330 fraud txs
-    for _ in range(n_bursts):
+    for b_i in range(n_bursts):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
-        burst_start = _random_time_in_period(rng, start_dt)
+        # Hour stops at 22 so a burst (≤16 min) cannot spill into the next day
+        # and cross a split boundary.
+        day_lo, day_hi = _day_window_for_index(b_i, config.FRAUD_BURSTS_PER_EVAL_PERIOD)
+        burst_start = _random_time_in_period(rng, start_dt, day_lo, day_hi, hour_max=23)
         burst_device = _new_device_id(rng)
         burst_os = rng.choice(["Android", "iOS"], p=[0.7, 0.3])
         n_txs = int(rng.integers(5, 9))
@@ -540,7 +557,7 @@ def _generate_fraud_ato(
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
     n = 240
-    for _ in range(n):
+    for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
@@ -557,7 +574,8 @@ def _generate_fraud_ato(
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(10.0, 40.0)), 2)
         amt = min(amt, 500_000.0)
-        ts = _random_time_in_period(rng, start_dt)
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         lat, lng = _jittered_coords(rng, other_wilaya)
         rows.append(
             {
@@ -599,16 +617,59 @@ def _generate_fraud_mule_merchants(
     ]
     if len(cand) == 0:
         return pd.DataFrame(rows)
-    # Pick more mules so each split (train/val/test) gets some mule_merchant fraud.
-    n_mules = min(12, len(cand))
-    mules = cand.sample(n=n_mules, random_state=int(rng.integers(0, 2**31)))
+
+    def _window_pool(day_lo: int, day_hi: int) -> pd.DataFrame:
+        # Registration must be recent relative to the window (merchant still
+        # young) and early enough that a 2-4 day spike fits inside it.
+        w_start = start_dt + timedelta(days=day_lo - 1)
+        w_end = start_dt + timedelta(days=day_hi)  # exclusive
+        lo = w_start - timedelta(days=12)
+        hi = w_end - timedelta(days=4)
+        return cand[(cand["_reg_dt"] >= lo) & (cand["_reg_dt"] <= hi)]
+
+    def _draw(pool: pd.DataFrame, n_pick: int) -> pd.DataFrame:
+        if len(pool) < n_pick:
+            raise RuntimeError(
+                f"Need {n_pick} mule merchants for a split window, found {len(pool)}."
+            )
+        pick = rng.choice(len(pool), size=n_pick, replace=False)
+        return pool.iloc[pick]
+
+    per = config.MULE_SPIKES_PER_EVAL_PERIOD
+    val_mules = _draw(_window_pool(*config.VAL_DAYS), per)
+    used = set(val_mules["merchant_id"])
+    test_pool = _window_pool(*config.TEST_DAYS)
+    test_pool = test_pool[~test_pool["merchant_id"].isin(used)]
+    test_mules = _draw(test_pool, per)
+    used |= set(test_mules["merchant_id"])
+    rest = cand[~cand["merchant_id"].isin(used)]
+    n_rest = min(12 - 2 * per, len(rest))
+    rest_mules = _draw(rest, n_rest) if n_rest else rest.iloc[0:0]
+
+    slots: list[tuple] = (
+        [(row, config.VAL_DAYS) for _, row in val_mules.iterrows()]
+        + [(row, config.TEST_DAYS) for _, row in test_mules.iterrows()]
+        + [(row, None) for _, row in rest_mules.iterrows()]
+    )
     payer_ids = payers["payer_id"].to_numpy()
     home_wilayas = payers["payer_home_wilaya"].to_numpy()
-    for _, mrow in mules.iterrows():
-        # Spike over a 2-4 day window starting shortly after registration.
+    for mrow, window in slots:
         reg_dt = mrow["_reg_dt"]
-        spike_start = max(reg_dt, start_dt) + timedelta(days=int(rng.integers(0, 3)))
-        spike_days = int(rng.integers(2, 5))
+        if window is None:
+            spike_start = max(reg_dt, start_dt) + timedelta(days=int(rng.integers(0, 3)))
+            spike_days = int(rng.integers(2, 5))
+        else:
+            day_lo, day_hi = window
+            w_start = start_dt + timedelta(days=day_lo - 1)
+            w_end = start_dt + timedelta(days=day_hi)  # exclusive
+            spike_days = int(rng.integers(2, 5))
+            earliest = max(reg_dt, w_start)
+            latest = w_end - timedelta(days=spike_days)
+            if latest < earliest:
+                latest = earliest
+            span = int((latest - earliest).total_seconds())
+            offset = int(rng.integers(0, span + 1)) if span > 0 else 0
+            spike_start = earliest + timedelta(seconds=offset)
         n_payers_hit = int(rng.integers(40, 61))
         picked = rng.choice(len(payer_ids), size=n_payers_hit, replace=False)
         for pidx in picked:
@@ -662,7 +723,7 @@ def _generate_fraud_tampered_qr(
     cand_ids = cand["merchant_id"].to_numpy()
     cand_by_id = {row["merchant_id"]: row for _, row in cand.iterrows()}
     n = 240
-    for _ in range(n):
+    for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
@@ -673,7 +734,8 @@ def _generate_fraud_tampered_qr(
         while other == home or other == mrow["merchant_wilaya"]:
             other = str(rng.choice(wilaya_names))
         amt = round(float(rng.uniform(1_500, 15_000)), 2)
-        ts = _random_time_in_period(rng, start_dt)
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         lat, lng = _jittered_coords(rng, other)
         rows.append(
             {
@@ -697,39 +759,107 @@ def _generate_fraud_tampered_qr(
     return pd.DataFrame(rows)
 
 
+def _payer_merchant_history(legit: pd.DataFrame) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """payer_id -> (timestamps sorted, merchant_ids). Used so night fraud can
+    pay a merchant the payer has already used before this timestamp."""
+    ordered = legit.sort_values(["payer_id", "timestamp"], kind="mergesort")
+    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for pid, g in ordered.groupby("payer_id", sort=False):
+        out[str(pid)] = (
+            g["timestamp"].to_numpy(dtype="datetime64[ns]"),
+            g["merchant_id"].astype(str).to_numpy(),
+        )
+    return out
+
+
+def _prior_merchants(
+    history: dict[str, tuple[np.ndarray, np.ndarray]],
+    pid: str,
+    ts: datetime,
+) -> np.ndarray:
+    rec = history.get(pid)
+    if rec is None:
+        return np.array([], dtype=str)
+    times, mids = rec
+    cut = int(np.searchsorted(times, np.datetime64(ts), side="left"))
+    if cut <= 0:
+        return np.array([], dtype=str)
+    return np.unique(mids[:cut])
+
+
+def _pick_night_merchant(
+    rng: np.random.Generator,
+    prior: np.ndarray,
+    merchant_ids: np.ndarray,
+    merchant_wilayas: np.ndarray,
+    home: str,
+    want_known: bool,
+) -> str:
+    """~30% known (a merchant this payer already paid), and ~40% home-wilaya.
+
+    Known rows take the wilaya of that past merchant. Unknown rows are local
+    at ``NIGHT_UNKNOWN_LOCAL_RATE`` so the two marginals can hold together
+    even though past merchants are mostly local.
+    """
+    prior_set = set(prior.tolist())
+    if want_known and len(prior):
+        return str(rng.choice(prior))
+    want_local = rng.random() < config.NIGHT_UNKNOWN_LOCAL_RATE
+    if want_local:
+        mask = (merchant_wilayas == home) & np.fromiter(
+            (str(m) not in prior_set for m in merchant_ids), dtype=bool, count=len(merchant_ids)
+        )
+    else:
+        mask = (merchant_wilayas != home) & np.fromiter(
+            (str(m) not in prior_set for m in merchant_ids), dtype=bool, count=len(merchant_ids)
+        )
+    candidates = merchant_ids[mask]
+    if len(candidates) == 0:
+        candidates = merchant_ids[merchant_wilayas == home] if want_local else merchant_ids[merchant_wilayas != home]
+    if len(candidates) == 0:
+        candidates = merchant_ids
+    return str(rng.choice(candidates))
+
+
 def _generate_fraud_night(
     rng: np.random.Generator,
     payers: pd.DataFrame,
     merchants: pd.DataFrame,
     payer_medians: dict[str, float],
-    favourites: dict[str, np.ndarray],
+    legit: pd.DataFrame,
     start_dt: datetime,
 ) -> pd.DataFrame:
-    """Scenario 5: large night-time payments (01:00-05:00) to unusual merchants."""
+    """Scenario 5: large night-time payments (01:00-05:00).
+
+    Realism: ``config.NIGHT_FRAC_KNOWN_MERCHANT`` (~30%) pay a merchant the
+    payer has already used, and ``config.NIGHT_FRAC_LOCAL`` (~40%) pay a
+    merchant in the payer's home wilaya. The rest stay unusual.
+    """
     rows: list[dict] = []
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
+    merchant_wilayas = merchants["merchant_wilaya"].to_numpy()
+    history = _payer_merchant_history(legit)
     n = 240
-    for _ in range(n):
+    for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
-        favs = set(favourites[pid])
-        # Pick a non-favourite merchant.
-        mid = str(rng.choice(merchant_ids))
-        tries = 0
-        while mid in favs and tries < 5:
-            mid = str(rng.choice(merchant_ids))
-            tries += 1
-        mrow = merchants_by_id[mid]
-        median = payer_medians.get(pid, 800.0)
-        amt = round(float(median * rng.uniform(6.0, 20.0)), 2)
-        amt = min(amt, 300_000.0)
-        day = int(rng.integers(1, config.N_DAYS + 1))
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        day = int(rng.integers(day_lo, day_hi + 1))
         hour = int(rng.integers(config.NIGHT_START_HOUR, config.NIGHT_END_HOUR))
         minute = int(rng.integers(0, 60))
         second = int(rng.integers(0, 60))
         ts = start_dt + timedelta(days=day - 1, hours=hour, minutes=minute, seconds=second)
+        want_known = rng.random() < config.NIGHT_FRAC_KNOWN_MERCHANT
+        prior = _prior_merchants(history, pid, ts)
+        mid = _pick_night_merchant(
+            rng, prior, merchant_ids, merchant_wilayas, home, want_known
+        )
+        mrow = merchants_by_id[mid]
+        median = payer_medians.get(pid, 800.0)
+        amt = round(float(median * rng.uniform(6.0, 20.0)), 2)
+        amt = min(amt, 300_000.0)
         lat, lng = _jittered_coords(rng, home)
         rows.append(
             {
@@ -813,7 +943,7 @@ def _generate_fraud_social(
     merchant_ids = merchants["merchant_id"].to_numpy()
     merchant_wilayas_arr = merchants["merchant_wilaya"].to_numpy()
     n = 220
-    for _ in range(n):
+    for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
@@ -827,7 +957,8 @@ def _generate_fraud_social(
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(15.0, 60.0)), 2)
         amt = min(amt, 400_000.0)
-        ts = _random_time_in_period(rng, start_dt)
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         # Keep the hour sane (not forced to night).
         did, dos = payer_devices[pid][0]  # usual device
         lat, lng = _jittered_coords(rng, home)
@@ -1182,6 +1313,15 @@ Realism knobs that avoid trivially-separable scenarios:
   a favourite merchant and ~{int(config.SOCIAL_FRAC_LOCAL * 100)}% stay in
   the victim's home wilaya — these scams often target businesses the victim
   uses locally.
+- `night_high_amount`: ~{int(config.NIGHT_FRAC_KNOWN_MERCHANT * 100)}% pay a
+  merchant the payer has already used, and ~{int(config.NIGHT_FRAC_LOCAL * 100)}%
+  pay a merchant in the payer's home wilaya. The rest stay unusual.
+- Eval coverage: each single-payment scenario reserves
+  {config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD} rows for days {config.VAL_DAYS[0]}-{config.VAL_DAYS[1]}
+  and the same number for days {config.TEST_DAYS[0]}-{config.TEST_DAYS[1]}
+  (before the 2% label flip). Bursts reserve {config.FRAUD_BURSTS_PER_EVAL_PERIOD}
+  bursts per window; mule merchants reserve {config.MULE_SPIKES_PER_EVAL_PERIOD}
+  spikes per window. This keeps every scenario populated in validation and test.
 These choices mean `is_new_merchant_for_payer` and `wilaya_mismatch` are NOT
 perfect proxies for fraud, so the rules + model have to combine signals.
 
@@ -1301,7 +1441,7 @@ def main() -> None:
             _generate_fraud_ato(rng, payers, merchants, payer_medians, wilaya_names, favourites, start_dt),
             _generate_fraud_mule_merchants(rng, payers, merchants, start_dt),
             _generate_fraud_tampered_qr(rng, payers, merchants, wilaya_names, start_dt),
-            _generate_fraud_night(rng, payers, merchants, payer_medians, favourites, start_dt),
+            _generate_fraud_night(rng, payers, merchants, payer_medians, legit, start_dt),
             _generate_fraud_social(
                 rng, payers, merchants, payer_medians, favourites, payer_devices, start_dt
             ),

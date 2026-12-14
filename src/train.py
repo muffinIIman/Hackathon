@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -225,7 +224,7 @@ def main() -> None:
     print(f"Kept: {winner['name']} (validation PR-AUC {winner['pr_auc']:.4f}).")
 
     points = _operating_points(y_val, winner["scores"], val)
-    version = f"xgb-v1-{date.today().isoformat()}"
+    version = "xgb-v2-2026-12-14"
     winner["preprocess"]["model_version"] = version
     save_preprocessing(winner["preprocess"])
 

@@ -4,16 +4,16 @@
     "payer_cnt_1h": 0.0,
     "payer_cnt_24h": 0.0,
     "payer_amt_sum_1h": 0.0,
-    "secs_since_prev_payer_tx": 90222.5,
+    "secs_since_prev_payer_tx": 91259.0,
     "payer_distinct_devices_24h": 0.0,
     "is_new_device_for_payer": 0.0,
     "device_id_is_missing": 0.0,
-    "amount_over_payer_median": 0.9947805404663086,
-    "amount_zscore_within_category": -0.16360437870025635,
-    "distance_from_home_km": 5.953769207000732,
+    "amount_over_payer_median": 0.9914716482162476,
+    "amount_zscore_within_category": -0.16091349720954895,
+    "distance_from_home_km": 5.949303150177002,
     "wilaya_mismatch": 0.0,
     "location_is_missing": 0.0,
-    "merchant_age_days": 901.0,
+    "merchant_age_days": 947.0,
     "merchant_new_payers_24h": 0.0,
     "is_new_merchant_for_payer": 0.0,
     "hour": 14.0,
@@ -66,5 +66,5 @@
     "hour_deviation_from_payer_usual_is_missing",
     "merchant_category"
   ],
-  "model_version": "xgb-v1-2026-12-14"
+  "model_version": "xgb-v2-2026-12-14"
 }

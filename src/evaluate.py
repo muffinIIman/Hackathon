@@ -1,8 +1,9 @@
-"""Final test-set report for the saved v1 model. Nothing is refit.
+"""Final test-set report for the saved model. Nothing is refit.
 
 Scores days 76–90 with the saved model, preprocess.json and thresholds.json,
 then applies the saved rule severities. The model and the rules are not
-modified.
+modified. This writes the v2 report and leaves models/test_metrics_v1.json
+untouched, then writes models/comparison_v1_v2.md.
 
 Run (local CPU, project venv):
     python -m src.evaluate
@@ -10,6 +11,7 @@ Run (local CPU, project venv):
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any
 
 import numpy as np
@@ -24,7 +26,9 @@ from src.train_baseline import SCENARIOS
 
 _DECISIONS = ("approve", "review", "block")
 _RANK = {"approve": 0, "review": 1, "block": 2}
-_OUT = config.MODELS_DIR / "test_metrics_v1.json"
+_OUT = config.MODELS_DIR / "test_metrics_v2.json"
+_V1_OUT = config.MODELS_DIR / "test_metrics_v1.json"
+_COMPARISON = config.MODELS_DIR / "comparison_v1_v2.md"
 
 
 def _day_index(timestamps: pd.Series) -> pd.Series:
@@ -69,15 +73,57 @@ def _scenario_rows(frame: pd.DataFrame, flagged: np.ndarray) -> list[dict[str, A
     return rows
 
 
-def _rule_ranks(frame: pd.DataFrame) -> np.ndarray:
-    fired = apply_rules_vectorized(frame, frame)
+def _rule_ranks(fired: pd.DataFrame) -> np.ndarray:
     severities = load_rule_severities()
-    rank = np.zeros(len(frame), dtype=np.int8)
+    rank = np.zeros(len(fired), dtype=np.int8)
     for name, severity in severities.items():
         mask = fired[f"{name}_fired"].to_numpy()
         level = np.int8(_RANK[severity])
         rank = np.maximum(rank, np.where(mask, level, 0).astype(np.int8))
     return rank
+
+
+def _reviews_where_model_approved(
+    y: np.ndarray,
+    model_rank: np.ndarray,
+    fired: pd.DataFrame,
+) -> dict[str, Any]:
+    """Payments a review rule caught that the model had approved.
+
+    A payment also hit by a block rule is left out: the rules sent that
+    payment to block, not to review. Per-rule rows can overlap.
+    """
+    severities = load_rule_severities()
+    fraud = y == 1
+    model_approved = model_rank == _RANK["approve"]
+    block_also = np.zeros(len(y), dtype=bool)
+    review_any = np.zeros(len(y), dtype=bool)
+    for name, severity in severities.items():
+        mask = fired[f"{name}_fired"].to_numpy()
+        if severity == "block":
+            block_also |= mask
+        else:
+            review_any |= mask
+    sent = model_approved & review_any & ~block_also
+    per_rule = []
+    for name, severity in severities.items():
+        if severity != "review":
+            continue
+        mask = model_approved & fired[f"{name}_fired"].to_numpy() & ~block_also
+        per_rule.append(
+            {
+                "rule": name,
+                "payments": int(mask.sum()),
+                "fraud": int((mask & fraud).sum()),
+                "legit": int((mask & ~fraud).sum()),
+            }
+        )
+    return {
+        "unique_payments": int(sent.sum()),
+        "fraud": int((sent & fraud).sum()),
+        "legit": int((sent & ~fraud).sum()),
+        "per_rule": per_rule,
+    }
 
 
 def _load_saved_cutoffs(model_version: str) -> tuple[float, float]:
@@ -174,7 +220,8 @@ def evaluate_test() -> dict[str, Any]:
         [_RANK[_model_decision(float(score), review, block)] for score in scores],
         dtype=np.int8,
     )
-    final_rank = np.maximum(model_rank, _rule_ranks(test))
+    fired = apply_rules_vectorized(test, test)
+    final_rank = np.maximum(model_rank, _rule_ranks(fired))
 
     payload = {
         "model_version": version,
@@ -193,6 +240,7 @@ def evaluate_test() -> dict[str, Any]:
         },
         "model_alone": _operating_point(test, y, model_rank, scores),
         "model_plus_rules": _operating_point(test, y, final_rank, scores),
+        "rules_review_where_model_approved": _reviews_where_model_approved(y, model_rank, fired),
     }
     _OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return payload
@@ -227,6 +275,160 @@ def _print_block(title: str, block: dict[str, Any], n_legit: int) -> None:
         print(f"  {row['scenario']:<22} {row['label']:>8}   {recall}")
 
 
+def _print_rule_reviews(report: dict[str, Any]) -> None:
+    print()
+    print("Rules that sent a model-approved payment to review")
+    print("-" * 62)
+    print(f"{'rule':<24}{'payments':>12}{'fraud':>12}{'legit':>12}")
+    print("-" * 62)
+    for row in report["per_rule"]:
+        print(
+            f"{row['rule']:<24}{row['payments']:>12,}{row['fraud']:>12,}{row['legit']:>12,}"
+        )
+    print("-" * 62)
+    print(
+        f"{'unique payments':<24}{report['unique_payments']:>12,}"
+        f"{report['fraud']:>12,}{report['legit']:>12,}"
+    )
+
+
+def _pct(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value * 100:.2f}%"
+
+
+def _scenario_cell(rows: list[dict[str, Any]], name: str) -> str:
+    for row in rows:
+        if row["scenario"] == name:
+            recall = "n/a" if row["recall"] is None else _pct(row["recall"])
+            return f"{row['label']} ({recall})"
+    return "n/a"
+
+
+def _load_v1_training() -> dict[str, Any]:
+    """Training fraud count and validation PR-AUC from the tagged v1 model."""
+    text = subprocess.check_output(
+        ["git", "show", "v1-baseline-dataset:models/xgb_metrics.json"],
+        cwd=config.PROJECT_ROOT,
+        text=True,
+    )
+    return json.loads(text)
+
+
+def _comparison_markdown(v1: dict[str, Any], v2: dict[str, Any]) -> str:
+    v1_train = _load_v1_training()
+    v2_train = json.loads(config.XGB_METRICS_JSON.read_text(encoding="utf-8"))
+    rows = [
+        ("Dataset rows", f"{v1['dataset']['rows']:,}", f"{v2['dataset']['rows']:,}"),
+        ("Training frauds", f"{v1_train['n_train_fraud']:,}", f"{v2_train['n_train_fraud']:,}"),
+        ("Test frauds", f"{v1['test_period']['fraud_count']:,}", f"{v2['test_period']['fraud_count']:,}"),
+        ("Validation PR-AUC", f"{v1_train['pr_auc']:.4f}", f"{v2_train['pr_auc']:.4f}"),
+        ("Test PR-AUC", f"{v1['model_alone']['pr_auc']:.4f}", f"{v2['model_alone']['pr_auc']:.4f}"),
+        (
+            "Block precision (model)",
+            _pct(v1["model_alone"]["block_precision"]),
+            _pct(v2["model_alone"]["block_precision"]),
+        ),
+        (
+            "Block recall (model)",
+            _pct(v1["model_alone"]["block_recall"]),
+            _pct(v2["model_alone"]["block_recall"]),
+        ),
+        (
+            "Review+block precision (model)",
+            _pct(v1["model_alone"]["review_block_precision"]),
+            _pct(v2["model_alone"]["review_block_precision"]),
+        ),
+        (
+            "Review+block recall (model)",
+            _pct(v1["model_alone"]["review_block_recall"]),
+            _pct(v2["model_alone"]["review_block_recall"]),
+        ),
+        (
+            "Legit flagged (model)",
+            (
+                f"{v1['model_alone']['legit_wrongly_flagged']:,} "
+                f"({_pct(v1['model_alone']['legit_wrongly_flagged_rate'])})"
+            ),
+            (
+                f"{v2['model_alone']['legit_wrongly_flagged']:,} "
+                f"({_pct(v2['model_alone']['legit_wrongly_flagged_rate'])})"
+            ),
+        ),
+        (
+            "Block precision (model + rules)",
+            _pct(v1["model_plus_rules"]["block_precision"]),
+            _pct(v2["model_plus_rules"]["block_precision"]),
+        ),
+        (
+            "Block recall (model + rules)",
+            _pct(v1["model_plus_rules"]["block_recall"]),
+            _pct(v2["model_plus_rules"]["block_recall"]),
+        ),
+        (
+            "Review+block precision (model + rules)",
+            _pct(v1["model_plus_rules"]["review_block_precision"]),
+            _pct(v2["model_plus_rules"]["review_block_precision"]),
+        ),
+        (
+            "Review+block recall (model + rules)",
+            _pct(v1["model_plus_rules"]["review_block_recall"]),
+            _pct(v2["model_plus_rules"]["review_block_recall"]),
+        ),
+        (
+            "Legit flagged (model + rules)",
+            (
+                f"{v1['model_plus_rules']['legit_wrongly_flagged']:,} "
+                f"({_pct(v1['model_plus_rules']['legit_wrongly_flagged_rate'])})"
+            ),
+            (
+                f"{v2['model_plus_rules']['legit_wrongly_flagged']:,} "
+                f"({_pct(v2['model_plus_rules']['legit_wrongly_flagged_rate'])})"
+            ),
+        ),
+    ]
+    lines = [
+        "# v1 vs v2",
+        "",
+        "Test period is days 76–90. Validation PR-AUC and training frauds come from",
+        "`models/xgb_metrics.json` (v2 on disk, v1 from git tag `v1-baseline-dataset`).",
+        "The other rows come from `models/test_metrics_v1.json` and `models/test_metrics_v2.json`.",
+        "Both datasets are synthetic.",
+        "",
+        "| | v1 | v2 |",
+        "|---|---:|---:|",
+    ]
+    for label, left, right in rows:
+        lines.append(f"| {label} | {left} | {right} |")
+    lines.extend(
+        [
+            "",
+            "Recall at review+block, caught/fraud.",
+            "",
+            "| Scenario | v1 model | v2 model | v1 model + rules | v2 model + rules |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for name in SCENARIOS:
+        lines.append(
+            "| {name} | {a} | {b} | {c} | {d} |".format(
+                name=name,
+                a=_scenario_cell(v1["model_alone"]["per_scenario_recall"], name),
+                b=_scenario_cell(v2["model_alone"]["per_scenario_recall"], name),
+                c=_scenario_cell(v1["model_plus_rules"]["per_scenario_recall"], name),
+                d=_scenario_cell(v2["model_plus_rules"]["per_scenario_recall"], name),
+            )
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _print_comparison(markdown: str) -> None:
+    print()
+    print(markdown)
+
+
 def main() -> None:
     payload = evaluate_test()
     test = payload["test_period"]
@@ -246,8 +448,13 @@ def main() -> None:
     )
     _print_block("(a) model alone", payload["model_alone"], test["legit_count"])
     _print_block("(b) model + rules", payload["model_plus_rules"], test["legit_count"])
-    print()
+    _print_rule_reviews(payload["rules_review_where_model_approved"])
+    v1 = json.loads(_V1_OUT.read_text(encoding="utf-8"))
+    markdown = _comparison_markdown(v1, payload)
+    _COMPARISON.write_text(markdown, encoding="utf-8")
+    _print_comparison(markdown)
     print(f"Saved: {_OUT}")
+    print(f"Saved: {_COMPARISON}")
 
 
 if __name__ == "__main__":

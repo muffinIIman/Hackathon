@@ -1,5 +1,5 @@
 {
-  "model_version": "xgb-v1-2026-12-14",
+  "model_version": "xgb-v2-2026-12-14",
   "variant": "median + missing flags",
   "columns": [
     "payer_cnt_10min",

@@ -46,74 +46,74 @@
     ],
     "test_set_used": false
   },
-  "n_train": 139278,
-  "n_train_fraud": 959,
-  "n_val": 33338,
-  "n_val_fraud": 442,
-  "iterations": 42,
-  "pr_auc": 0.9131806858465411,
+  "n_train": 327356,
+  "n_train_fraud": 2352,
+  "n_val": 79151,
+  "n_val_fraud": 1038,
+  "iterations": 38,
+  "pr_auc": 0.9228711031208829,
   "precision_at_recall": {
     "0.50": {
-      "precision": 0.9333333333333333,
-      "achieved_recall": 0.5067873303167421,
-      "threshold": 0.9999678815951991
+      "precision": 0.9432013769363167,
+      "achieved_recall": 0.5279383429672447,
+      "threshold": 0.9999323297105523
     },
     "0.70": {
-      "precision": 0.9260355029585798,
-      "achieved_recall": 0.7081447963800905,
-      "threshold": 0.9991616532167595
+      "precision": 0.9281210592686002,
+      "achieved_recall": 0.7090558766859345,
+      "threshold": 0.9992022125759895
     },
     "0.80": {
-      "precision": 0.9015151515151515,
-      "achieved_recall": 0.8076923076923077,
-      "threshold": 0.9951289261580899
+      "precision": 0.9119565217391304,
+      "achieved_recall": 0.8082851637764933,
+      "threshold": 0.996380664070256
     }
   },
   "recall_at_precision_0.90": {
-    "recall": 0.8076923076923077,
-    "achieved_precision": 0.9015151515151515,
-    "threshold": 0.9951289261580899
+    "recall": 0.8622350674373795,
+    "achieved_precision": 0.9004024144869215,
+    "threshold": 0.9922214173452263
   },
   "per_scenario_at_overall_recall_0.80": {
-    "threshold": 0.9951289261580899,
-    "precision": 0.9015151515151515,
-    "achieved_recall": 0.8076923076923077,
+    "threshold": 0.996380664070256,
+    "precision": 0.9119565217391304,
+    "achieved_recall": 0.8082851637764933,
     "scenarios": {
       "burst": {
-        "caught": 57,
-        "fraud": 80,
-        "recall": 0.7125,
-        "label": "57/80"
+        "caught": 122,
+        "fraud": 181,
+        "recall": 0.6740331491712708,
+        "label": "122/181"
       },
       "account_takeover": {
-        "caught": 45,
-        "fraud": 48,
-        "recall": 0.9375,
-        "label": "45/48"
+        "caught": 114,
+        "fraud": 117,
+        "recall": 0.9743589743589743,
+        "label": "114/117"
       },
       "mule_merchant": {
-        "caught": 122,
-        "fraud": 166,
-        "recall": 0.7349397590361446,
-        "label": "122/166"
+        "caught": 281,
+        "fraud": 389,
+        "recall": 0.7223650385604113,
+        "label": "281/389"
       },
       "tampered_qr": {
-        "caught": 48,
-        "fraud": 50,
-        "recall": 0.96,
-        "label": "48/50"
+        "caught": 113,
+        "fraud": 120,
+        "recall": 0.9416666666666667,
+        "label": "113/120"
       },
       "night_high_amount": {
-        "caught": 44,
-        "fraud": 48,
-        "recall": 0.9166666666666666,
-        "label": "44/48"
+        "caught": 109,
+        "fraud": 116,
+        "recall": 0.9396551724137931,
+        "label": "109/116"
       },
       "social_engineering": {
-        "caught": 41,
-        "fraud": 50,
-        "recall": 0.82,
-        "label": "41/50"
+        "caught": 100,
+        "fraud": 115,
+        "recall": 0.8695652173913043,
+        "label": "100/115"
       }
     }
   }

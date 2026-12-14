@@ -9,13 +9,13 @@
 
 ## 1. Scope
 
-- Rows: 208,010 transactions
-- Payers: 4,993 synthetic accounts
+- Rows: 208,035 transactions
+- Payers: 4,994 synthetic accounts
 - Merchants: 1,500 synthetic merchants (every wilaya
   with at least one payer is guaranteed ≥2
   merchants)
 - Window: 2026-09-15 to 2026-12-13 (90 days)
-- Fraud rate: 0.8923% (target ~0.8%)
+- Fraud rate: 0.8825% (target ~0.8%)
 - Legit same-wilaya rate: 83.87% (realism target 80-85%)
 
 Dates are abstract markers for day 1..90 of the period. They are not tied to
@@ -34,7 +34,7 @@ any real-world Algerian QR payment traffic.
 | `merchant_id` | string | Opaque synthetic id (`M#####`). |
 | `merchant_category` | string | grocery / pharmacy / cafe_restaurant / fuel_station / mobile_top_up / clothing / electronics / e_commerce. |
 | `merchant_wilaya` | string | Sampled from ONS business shares. |
-| `merchant_registration_date` | ISO date | Some merchants are deliberately very new (scenario 3). |
+| `merchant_registration_date` | ISO date | Some merchants are deliberately very new (scenario 3). Always on or before the payment date. |
 | `device_id` | string or null | ~3.0% missing (informative). |
 | `device_os` | string or null | Android dominant. |
 | `tx_latitude` / `tx_longitude` | float or null | Approximate wilaya centroid + jitter. ~8.0% missing. |
@@ -63,10 +63,10 @@ the mean ≈ 900 DZD. Electronics and clothing carry a long tail toward
 ~8,000-13,000 DZD.
 
 Actual observed:
-- Median: 649.9 DZD
-- p90: 2,233.3 DZD
-- p99: 9,860.8 DZD
-- Mean: 1,195.8 DZD
+- Median: 649.4 DZD
+- p90: 2,228.9 DZD
+- p99: 9,842.3 DZD
+- Mean: 1,198.7 DZD
 
 ## 5. Seasonality and weekly pattern
 
@@ -77,9 +77,9 @@ Actual observed:
 
 ## 6. Fraud scenarios (observed counts, before label noise flipping)
 
-- **burst**: 354
+- **burst**: 352
 - **account_takeover**: 240
-- **mule_merchant**: 600
+- **mule_merchant**: 581
 - **tampered_qr**: 240
 - **night_high_amount**: 240
 - **social_engineering**: 220
@@ -106,7 +106,26 @@ perfect proxies for fraud, so the rules + model have to combine signals.
 
 Plus 2% label noise: a few fraud rows are deliberately labelled `is_fraud=0`
 to simulate real-world labelling imperfection. The original `fraud_scenario`
-is kept with a `__label_noise` suffix so the audit can find them.
+is kept with a `__label_noise` suffix so the audit can find them. This noise
+is intentional and is not removed by the validity checks below.
+
+## Data validity
+
+`tests/test_data_validity.py` checks the raw file, and `merchant_age_days` on
+the feature table:
+
+- no payment is dated before its merchant's registration date;
+- `merchant_age_days` is never negative;
+- `transaction_id` is unique and `amount_dzd` is positive;
+- coordinates, when present, lie inside the bounding box of the 58 wilaya
+  centroids plus 1° (the generator jitters coordinates by a normal draw with
+  standard deviation 0.05°);
+- payer and merchant wilayas are names from `wilaya_weights.csv`;
+- `merchant_category` is one of the eight generator categories;
+- two payments by the same payer are at least 5 seconds apart.
+
+Rows whose `fraud_scenario` ends in `__label_noise` still have to pass these
+checks. The label flip (about 2% of fraud rows, `is_fraud=0`) is kept.
 
 ## 7. Legitimate look-alikes (to prevent the task from being too easy)
 
@@ -134,8 +153,8 @@ is kept with a `__label_noise` suffix so the audit can find them.
 |---|---|---|
 | `device_id` | 3.03% | ~3% legit / ~5% fraud (informative). |
 | `device_os` | 3.03% | Follows `device_id`. |
-| `tx_latitude` | 8.04% | ~8% legit / ~12% fraud (informative). |
-| `tx_longitude` | 8.04% | Follows `tx_latitude`. |
+| `tx_latitude` | 8.05% | ~8% legit / ~12% fraud (informative). |
+| `tx_longitude` | 8.05% | Follows `tx_latitude`. |
 
 No other column is missing by design. The audit step
 ([`src/audit.py`](../src/audit.py)) will verify this on the CSV.

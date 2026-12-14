@@ -2,7 +2,9 @@
 
 Produces `data/raw/transactions.csv` with ~180k rows over 90 days, ~0.8% fraud
 across 6 scenarios plus legitimate look-alikes, informative missingness, and 2%
-label noise.
+label noise. Every payment goes to a merchant already registered on that date,
+and two payments by the same payer are at least 5 seconds apart. The 2% label
+noise (fraud rows flipped to is_fraud=0) is intentional and is kept.
 
 All settings are seeded (``src.config.SEED``) so the run is reproducible.
 Calibration sources are cited in ``data/reference/calibration.md`` and
@@ -485,6 +487,78 @@ def _day_window_for_index(i: int, per_eval: int) -> tuple[int, int]:
     return config.TRAIN_DAYS
 
 
+MIN_SAME_PAYER_GAP_SECONDS = 5
+
+
+def _registration_ordinals(merchants: pd.DataFrame) -> np.ndarray:
+    return np.array([int(dt.toordinal()) for dt in merchants["_reg_dt"]], dtype=np.int64)
+
+
+def _registration_lookup(merchants: pd.DataFrame) -> dict[str, int]:
+    return {
+        str(mid): int(dt.toordinal())
+        for mid, dt in zip(merchants["merchant_id"], merchants["_reg_dt"])
+    }
+
+
+def _registered_ids(
+    merchant_ids: np.ndarray,
+    reg_ordinals: np.ndarray,
+    ts: datetime,
+) -> np.ndarray:
+    """Merchant ids whose registration date is on or before `ts`."""
+    eligible = merchant_ids[reg_ordinals <= ts.toordinal()]
+    if len(eligible) == 0:
+        raise RuntimeError(
+            f"No merchant is registered on or before {ts.date().isoformat()}."
+        )
+    return eligible
+
+
+def _enforce_min_payer_gap(
+    df: pd.DataFrame,
+    min_seconds: int = MIN_SAME_PAYER_GAP_SECONDS,
+) -> pd.DataFrame:
+    """Push a later payment forward so one payer is never closer than `min_seconds`.
+
+    Moving forward cannot create a payment dated before the merchant registered.
+    """
+    if df.empty:
+        return df
+    ordered = df.sort_values(["payer_id", "timestamp"], kind="mergesort")
+    payer = ordered["payer_id"].to_numpy()
+    ts = ordered["timestamp"].to_numpy(dtype="datetime64[ns]").copy()
+    gap = np.timedelta64(min_seconds, "s")
+    for i in range(1, len(ts)):
+        if payer[i] == payer[i - 1] and ts[i] < ts[i - 1] + gap:
+            ts[i] = ts[i - 1] + gap
+    out = ordered.copy()
+    out["timestamp"] = ts
+    return out
+
+
+def _assert_registered_before_payment(df: pd.DataFrame) -> None:
+    reg = pd.to_datetime(df["merchant_registration_date"])
+    pay = pd.to_datetime(df["timestamp"])
+    bad = int((pay.dt.normalize() < reg.dt.normalize()).sum())
+    if bad:
+        raise RuntimeError(
+            f"{bad} payments are dated before their merchant's registration."
+        )
+
+
+def _assert_payer_gap(df: pd.DataFrame, min_seconds: int = MIN_SAME_PAYER_GAP_SECONDS) -> None:
+    ordered = df.sort_values(["payer_id", "timestamp"], kind="mergesort")
+    payer = ordered["payer_id"].to_numpy()
+    ts = pd.to_datetime(ordered["timestamp"]).to_numpy(dtype="datetime64[ns]")
+    same = payer[1:] == payer[:-1]
+    too_close = same & (ts[1:] - ts[:-1] < np.timedelta64(min_seconds, "s"))
+    if too_close.any():
+        raise RuntimeError(
+            f"{int(too_close.sum())} same-payer pairs are under {min_seconds} seconds apart."
+        )
+
+
 def _generate_fraud_bursts(
     rng: np.random.Generator,
     payers: pd.DataFrame,
@@ -495,6 +569,7 @@ def _generate_fraud_bursts(
     """Scenario 1: card testing / burst."""
     rows: list[dict] = []
     merchant_ids = merchants["merchant_id"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
     merchants_by_id = {
         row["merchant_id"]: row for _, row in merchants.iterrows()
     }
@@ -511,11 +586,11 @@ def _generate_fraud_bursts(
         n_txs = int(rng.integers(5, 9))
         # Pick low-value categories.
         for i in range(n_txs):
-            mid = str(rng.choice(merchant_ids))
+            ts = burst_start + timedelta(seconds=int(rng.integers(5, 120)) * (i + 1))
+            mid = str(rng.choice(_registered_ids(merchant_ids, reg_ordinals, ts)))
             mrow = merchants_by_id[mid]
             cat = mrow["merchant_category"]
             amt = round(float(rng.uniform(200, 2_000)), 2)
-            ts = burst_start + timedelta(seconds=int(rng.integers(5, 120)) * (i + 1))
             lat, lng = _jittered_coords(rng, prow["payer_home_wilaya"])
             rows.append(
                 {
@@ -556,6 +631,8 @@ def _generate_fraud_ato(
     rows: list[dict] = []
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
+    reg_by_id = _registration_lookup(merchants)
     n = 240
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
@@ -565,17 +642,19 @@ def _generate_fraud_ato(
         other_wilaya = home
         while other_wilaya == home:
             other_wilaya = str(rng.choice(wilaya_names))
-        # 30% at a known (favourite) merchant, else any merchant.
-        if rng.random() < config.ATO_FRAC_KNOWN_MERCHANT:
-            mid = str(rng.choice(favourites[pid]))
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
+        pay_ord = ts.toordinal()
+        # 30% at a known favourite, but only if that merchant already exists.
+        favs_ok = [str(f) for f in favourites[pid] if reg_by_id[str(f)] <= pay_ord]
+        if rng.random() < config.ATO_FRAC_KNOWN_MERCHANT and favs_ok:
+            mid = str(rng.choice(favs_ok))
         else:
-            mid = str(rng.choice(merchant_ids))
+            mid = str(rng.choice(_registered_ids(merchant_ids, reg_ordinals, ts)))
         mrow = merchants_by_id[mid]
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(10.0, 40.0)), 2)
         amt = min(amt, 500_000.0)
-        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
-        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         lat, lng = _jittered_coords(rng, other_wilaya)
         rows.append(
             {
@@ -712,30 +791,39 @@ def _generate_fraud_tampered_qr(
     wilaya_names: np.ndarray,
     start_dt: datetime,
 ) -> pd.DataFrame:
-    """Scenario 4: payment to an unknown, recently registered merchant, with location mismatch."""
+    """Scenario 4: payment to an unknown, recently registered merchant, with location mismatch.
+
+    The merchant is chosen after the payment time, and only from merchants
+    already registered on or before that date. "Recent" means registered
+    within the 60 days before the payment, not after it.
+    """
     rows: list[dict] = []
-    # Candidate "unknown" merchants: registered in the last 60 days before/during the period.
-    cand = merchants[
-        merchants["_reg_dt"] >= start_dt - timedelta(days=60)
-    ]
-    if len(cand) == 0:
-        cand = merchants.sample(n=min(20, len(merchants)), random_state=0)
-    cand_ids = cand["merchant_id"].to_numpy()
-    cand_by_id = {row["merchant_id"]: row for _, row in cand.iterrows()}
+    merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
+    merchant_ids = merchants["merchant_id"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
+    # Young pool is "registered in the 60 days before the period starts, or during it".
+    # Each payment then keeps only those already registered on or before that payment.
+    young_mask = reg_ordinals >= (start_dt - timedelta(days=60)).toordinal()
+    if not young_mask.any():
+        young_mask = np.ones(len(merchants), dtype=bool)
     n = 240
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
         pid = prow["payer_id"]
         home = prow["payer_home_wilaya"]
-        mid = str(rng.choice(cand_ids))
-        mrow = cand_by_id[mid]
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
+        pay_ord = ts.toordinal()
+        eligible_mask = young_mask & (reg_ordinals <= pay_ord)
+        if not eligible_mask.any():
+            eligible_mask = reg_ordinals <= pay_ord
+        mid = str(rng.choice(merchant_ids[eligible_mask]))
+        mrow = merchants_by_id[mid]
         # Location mismatch: tx coords placed in a wilaya different from both home and merchant.
         other = home
         while other == home or other == mrow["merchant_wilaya"]:
             other = str(rng.choice(wilaya_names))
         amt = round(float(rng.uniform(1_500, 15_000)), 2)
-        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
-        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         lat, lng = _jittered_coords(rng, other)
         rows.append(
             {
@@ -839,6 +927,7 @@ def _generate_fraud_night(
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
     merchant_wilayas = merchants["merchant_wilaya"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
     history = _payer_merchant_history(legit)
     n = 240
     for i in range(n):
@@ -853,9 +942,12 @@ def _generate_fraud_night(
         ts = start_dt + timedelta(days=day - 1, hours=hour, minutes=minute, seconds=second)
         want_known = rng.random() < config.NIGHT_FRAC_KNOWN_MERCHANT
         prior = _prior_merchants(history, pid, ts)
-        mid = _pick_night_merchant(
-            rng, prior, merchant_ids, merchant_wilayas, home, want_known
-        )
+        ok = reg_ordinals <= ts.toordinal()
+        ids_ok = merchant_ids[ok]
+        wil_ok = merchant_wilayas[ok]
+        if len(prior):
+            prior = prior[np.isin(prior.astype(str), ids_ok.astype(str))]
+        mid = _pick_night_merchant(rng, prior, ids_ok, wil_ok, home, want_known)
         mrow = merchants_by_id[mid]
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(6.0, 20.0)), 2)
@@ -942,6 +1034,8 @@ def _generate_fraud_social(
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
     merchant_wilayas_arr = merchants["merchant_wilaya"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
+    reg_by_id = _registration_lookup(merchants)
     n = 220
     for i in range(n):
         prow = payers.sample(1, random_state=int(rng.integers(0, 2**31))).iloc[0]
@@ -950,15 +1044,20 @@ def _generate_fraud_social(
         favs = favourites[pid]
         want_known = rng.random() < config.SOCIAL_FRAC_KNOWN_MERCHANT
         want_local = rng.random() < config.SOCIAL_FRAC_LOCAL
+        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
+        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
+        pay_ord = ts.toordinal()
+        ok = reg_ordinals <= pay_ord
+        favs_ok = np.array([f for f in favs if reg_by_id[str(f)] <= pay_ord])
+        if want_known and len(favs_ok) == 0:
+            want_known = False
         mid = _pick_scenario_merchant(
-            rng, favs, merchant_ids, merchant_wilayas_arr, home, want_known, want_local
+            rng, favs_ok, merchant_ids[ok], merchant_wilayas_arr[ok], home, want_known, want_local
         )
         mrow = merchants_by_id[mid]
         median = payer_medians.get(pid, 800.0)
         amt = round(float(median * rng.uniform(15.0, 60.0)), 2)
         amt = min(amt, 400_000.0)
-        day_lo, day_hi = _day_window_for_index(i, config.MIN_FRAUD_ROWS_PER_EVAL_PERIOD)
-        ts = _random_time_in_period(rng, start_dt, day_lo, day_hi)
         # Keep the hour sane (not forced to night).
         did, dos = payer_devices[pid][0]  # usual device
         lat, lng = _jittered_coords(rng, home)
@@ -1003,6 +1102,7 @@ def _generate_legit_bursts(
     rows: list[dict] = []
     merchants_by_id = {row["merchant_id"]: row for _, row in merchants.iterrows()}
     merchant_ids = merchants["merchant_id"].to_numpy()
+    reg_ordinals = _registration_ordinals(merchants)
 
     n_burst_payers = max(1, int(round(config.LEGIT_BURST_PAYER_RATE * len(payers))))
     chosen = payers.sample(
@@ -1034,13 +1134,19 @@ def _generate_legit_bursts(
                 config.LEGIT_BURST_TXS_MAX + 1,
             ))
             for i in range(n_txs):
-                mrow = candidate_rows[int(rng.integers(0, len(candidate_rows)))]
+                # Space 10-120s apart so the whole burst sits inside ~10 min.
+                ts = burst_start + timedelta(seconds=int(rng.integers(10, 120)) * (i + 1))
+                pay_ord = ts.toordinal()
+                eligible = [r for r in candidate_rows if int(r["_reg_dt"].toordinal()) <= pay_ord]
+                if eligible:
+                    mrow = eligible[int(rng.integers(0, len(eligible)))]
+                else:
+                    mid = str(rng.choice(_registered_ids(merchant_ids, reg_ordinals, ts)))
+                    mrow = merchants_by_id[mid]
                 amt = round(float(rng.uniform(
                     config.LEGIT_BURST_AMOUNT_MIN_DZD,
                     config.LEGIT_BURST_AMOUNT_MAX_DZD,
                 )), 2)
-                # Space 10-120s apart so the whole burst sits inside ~10 min.
-                ts = burst_start + timedelta(seconds=int(rng.integers(10, 120)) * (i + 1))
                 lat, lng = _jittered_coords(rng, home)
                 rows.append(
                     {
@@ -1260,7 +1366,7 @@ any real-world Algerian QR payment traffic.
 | `merchant_id` | string | Opaque synthetic id (`M#####`). |
 | `merchant_category` | string | grocery / pharmacy / cafe_restaurant / fuel_station / mobile_top_up / clothing / electronics / e_commerce. |
 | `merchant_wilaya` | string | Sampled from ONS business shares. |
-| `merchant_registration_date` | ISO date | Some merchants are deliberately very new (scenario 3). |
+| `merchant_registration_date` | ISO date | Some merchants are deliberately very new (scenario 3). Always on or before the payment date. |
 | `device_id` | string or null | ~{miss['device_id']:.1f}% missing (informative). |
 | `device_os` | string or null | Android dominant. |
 | `tx_latitude` / `tx_longitude` | float or null | Approximate wilaya centroid + jitter. ~{miss['tx_latitude']:.1f}% missing. |
@@ -1327,7 +1433,26 @@ perfect proxies for fraud, so the rules + model have to combine signals.
 
 Plus 2% label noise: a few fraud rows are deliberately labelled `is_fraud=0`
 to simulate real-world labelling imperfection. The original `fraud_scenario`
-is kept with a `__label_noise` suffix so the audit can find them.
+is kept with a `__label_noise` suffix so the audit can find them. This noise
+is intentional and is not removed by the validity checks below.
+
+## Data validity
+
+`tests/test_data_validity.py` checks the raw file, and `merchant_age_days` on
+the feature table:
+
+- no payment is dated before its merchant's registration date;
+- `merchant_age_days` is never negative;
+- `transaction_id` is unique and `amount_dzd` is positive;
+- coordinates, when present, lie inside the bounding box of the 58 wilaya
+  centroids plus 1° (the generator jitters coordinates by a normal draw with
+  standard deviation 0.05°);
+- payer and merchant wilayas are names from `wilaya_weights.csv`;
+- `merchant_category` is one of the eight generator categories;
+- two payments by the same payer are at least 5 seconds apart.
+
+Rows whose `fraud_scenario` ends in `__label_noise` still have to pass these
+checks. The label flip (about 2% of fraud rows, `is_fraud=0`) is kept.
 
 ## 7. Legitimate look-alikes (to prevent the task from being too easy)
 
@@ -1452,6 +1577,7 @@ def main() -> None:
 
     print("[6/7] Combining, adding ids, noise, and missingness ...")
     df = pd.concat([legit, frauds], ignore_index=True)
+    df = _enforce_min_payer_gap(df)
     df = df.sort_values("timestamp").reset_index(drop=True)
     df.insert(
         0,
@@ -1472,6 +1598,8 @@ def main() -> None:
             "is_fraud", "fraud_scenario",
         ]
     ]
+    _assert_registered_before_payment(df)
+    _assert_payer_gap(df)
 
     print("[7/7] Writing CSV and datasheet ...")
     df.to_csv(config.RAW_TRANSACTIONS_CSV, index=False)

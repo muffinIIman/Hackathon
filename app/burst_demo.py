@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.db import log_decision
+from src.explain import reason_text
 from src.scoring import score_payment
 
 _RANK = {"approve": 0, "review": 1, "block": 2}
@@ -153,7 +154,7 @@ def score_burst(
             "score": float(result["score"]),
             "decision": result["decision"],
             "rules_fired": result["rules_fired"],
-            "reasons": list(result["reasons"]),
+            "reasons": [reason_text(item) for item in result["reasons"]],
         }
         names = [rule["name"] for rule in row["rules_fired"]]
         burst = "BURST" in names

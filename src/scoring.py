@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from src import config
+from src.explain import merge_reasons, top_shap_reasons
 from src.features import FEATURE_COLUMNS, compute_online_features
 from src.model_io import load_model, prepare_features
 from src.rules import apply_rules, apply_rules_vectorized, load_rule_severities
@@ -126,53 +127,6 @@ def _prepare_history(history: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _finite(value: Any) -> bool:
-    try:
-        return bool(np.isfinite(float(value)))
-    except (TypeError, ValueError):
-        return False
-
-
-def _is_one(value: Any) -> bool:
-    return _finite(value) and float(value) == 1.0
-
-
-def _feature_reasons(features: dict[str, Any]) -> list[str]:
-    """Up to three plain-language reasons, strongest signal first."""
-    ranked: list[tuple[float, str]] = []
-
-    ratio = features.get("amount_over_payer_median")
-    if _finite(ratio) and float(ratio) >= 2:
-        ranked.append((float(ratio), f"Amount is {float(ratio):.1f}× this payer's usual"))
-
-    if _is_one(features.get("is_new_device_for_payer")):
-        ranked.append((6.0, "First payment from this device"))
-
-    cnt_10 = features.get("payer_cnt_10min")
-    if _finite(cnt_10) and float(cnt_10) >= 3:
-        ranked.append((float(cnt_10) + 2.0, f"{int(cnt_10)} payments in the last 10 minutes"))
-
-    age = features.get("merchant_age_days")
-    if _finite(age) and float(age) < 14:
-        ranked.append((8.0, f"Merchant registered {int(age)} days ago"))
-
-    distance = features.get("distance_from_home_km")
-    if _finite(distance) and float(distance) >= 100:
-        ranked.append((min(float(distance) / 100.0, 12.0), f"Payment {float(distance):.0f} km from home"))
-
-    if _is_one(features.get("is_new_merchant_for_payer")):
-        ranked.append((3.0, "First payment at this merchant"))
-
-    if _is_one(features.get("wilaya_mismatch")):
-        ranked.append((4.0, "Merchant is outside this payer's home wilaya"))
-
-    if _is_one(features.get("is_night")):
-        ranked.append((5.0, "Payment during the night (01:00–05:00)"))
-
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    return [text for _, text in ranked[:3]]
-
-
 def _model_decision(score: float, review: float, block: float) -> str:
     if score >= block:
         return "block"
@@ -207,16 +161,25 @@ def score_payment(payment: dict, history: pd.DataFrame) -> dict[str, Any]:
         category_stats=artifacts["category_stats"],
     )
     frame = pd.DataFrame([{**features, "merchant_category": payment["merchant_category"]}])
-    score = float(_score_frame(frame, artifacts)[0])
+    matrix = prepare_features(frame, artifacts["preprocess"])
+    score = float(artifacts["model"].predict_proba(matrix)[:, 1][0])
     model_decision = _model_decision(
         score, artifacts["review_threshold"], artifacts["block_threshold"]
     )
     rules_fired = apply_rules(payment, features)
     rule_decisions = [row["severity"] for row in rules_fired]
     decision = _most_severe([model_decision, *rule_decisions])
-    # Every fired rule's text stays in the reasons, including when the model
-    # has already sent the payment to review or block.
-    reasons = _feature_reasons(features) + [row["text"] for row in rules_fired]
+    # SHAP names the features pushing the score up. Every fired rule's text
+    # stays in the reasons as well, without repeating a sentence.
+    reasons = merge_reasons(
+        top_shap_reasons(
+            artifacts["model"],
+            matrix,
+            features,
+            str(payment["merchant_category"]),
+        ),
+        rules_fired,
+    )
 
     return {
         "transaction_id": str(payment["transaction_id"]),

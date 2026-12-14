@@ -92,6 +92,18 @@ def _burst_payment(device_id: str = "D_NEW") -> tuple[dict, pd.DataFrame]:
     return payment, history
 
 
+def _reason_texts(reasons: list) -> list[str]:
+    texts = []
+    for item in reasons:
+        if isinstance(item, str):
+            texts.append(item)
+            continue
+        assert isinstance(item, dict)
+        assert isinstance(item["text"], str) and item["text"]
+        texts.append(item["text"])
+    return texts
+
+
 def test_score_payment_returns_a_valid_dict() -> None:
     payment, history = _burst_payment()
     result = score_payment(payment, history)
@@ -105,7 +117,7 @@ def test_score_payment_returns_a_valid_dict() -> None:
     assert result["thresholds_used"]["review_threshold"] < result["thresholds_used"]["block_threshold"]
     assert result["latency_ms"] >= 0
     assert isinstance(result["reasons"], list)
-    assert all(isinstance(text, str) and text for text in result["reasons"])
+    assert _reason_texts(result["reasons"])
     for rule in result["rules_fired"]:
         assert set(rule) >= {"name", "severity", "text"}
         assert rule["severity"] in ("review", "block")
@@ -125,7 +137,40 @@ def test_burst_from_a_new_device_is_at_least_review() -> None:
     burst = [rule for rule in result["rules_fired"] if rule["name"] == "BURST"]
     assert len(burst) == 1
     # The rule text stays in the reasons even when the model already flagged it.
-    assert burst[0]["text"] in result["reasons"]
+    assert burst[0]["text"] in _reason_texts(result["reasons"])
+
+
+def test_flagged_payment_has_reasons_and_a_burst_mentions_the_device(tmp_path) -> None:
+    from src.db import list_decisions, log_decision
+
+    payment, history = _burst_payment("D_NEW")
+    result = score_payment(payment, history)
+    assert result["decision"] in ("review", "block")
+    texts = _reason_texts(result["reasons"])
+    assert texts
+    blob = " ".join(texts).lower()
+    assert "new device" in blob or "first payment from this device" in blob
+    shap_rows = [
+        item
+        for item in result["reasons"]
+        if isinstance(item, dict) and item.get("contribution") is not None
+    ]
+    assert 1 <= len(shap_rows) <= 3
+    assert all(float(item["contribution"]) > 0 for item in shap_rows)
+    assert all(item.get("feature") for item in shap_rows)
+
+    log_decision(result, payment, path=tmp_path / "log.db")
+    stored = list_decisions(path=tmp_path / "log.db")[0]["reasons"]
+    stored_shap = [item for item in stored if isinstance(item, dict) and item.get("contribution")]
+    assert [item["feature"] for item in stored_shap] == [item["feature"] for item in shap_rows]
+    assert stored_shap[0]["contribution"] == shap_rows[0]["contribution"]
+
+
+def test_a_warm_score_stays_under_a_second() -> None:
+    payment, history = _burst_payment()
+    score_payment(payment, history)
+    result = score_payment(payment, history)
+    assert result["latency_ms"] < 1000
 
 
 def test_burst_from_the_usual_device_does_not_fire() -> None:

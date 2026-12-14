@@ -20,7 +20,7 @@ st.set_page_config(
     layout="wide",
 )
 
-from app.common import reason_chips, shell, simulated_tag
+from app.common import reason_bars, shell, simulated_tag
 from src.db import get_review_queue, list_log_rows, record_disposition
 
 
@@ -54,7 +54,7 @@ def _case(item: dict) -> None:
             f'<div class="q-meta">{amount:,.0f} DZD · {escape(str(payment.get("merchant_category") or "—"))} · {when}</div>',
             unsafe_allow_html=True,
         )
-        reason_chips(item["reasons"], tone="grey")
+        reason_bars(item["reasons"])
         fraud, legit, escalate = st.columns(3)
         with fraud:
             st.markdown('<span class="slot-fraud"></span>', unsafe_allow_html=True)

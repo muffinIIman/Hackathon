@@ -18,6 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from src import config
+from src.explain import reason_contribution, reason_text
 from src.model_io import load_model
 from src.rules import load_rule_severities
 from src.scoring import _day_index, _load_artifacts
@@ -119,7 +120,8 @@ def inject_css() -> None:
         .fact span { display: block; color: #64748B; font-size: 0.72rem; }
         .fact strong { color: #E2E8F0; font-size: 0.98rem; }
         .tone-strip { height: 4px; border-radius: 4px; margin-bottom: 14px; }
-        .decision-word { font-size: 1.85rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1; }
+        .decision-word { font-size: 1.85rem; font-weight: 800; letter-spacing: 0.04em; line-height: 1;
+                        white-space: nowrap; }
         .decision-mean { color: #94A3B8; margin-top: 6px; font-size: 0.92rem; }
         .fraud-score-label { color: #94A3B8; font-size: 0.78rem; }
         .fraud-score-value { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace;
@@ -162,6 +164,11 @@ def inject_css() -> None:
         .notice { background: #111A2E; color: #E2E8F0; border: 1px solid #243049;
                   border-left: 4px solid #FBBF24; border-radius: 12px;
                   padding: 12px 16px; font-size: 0.92rem; line-height: 1.45; }
+        .reason-list { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+        .reason-label { color: #E2E8F0; font-size: 0.82rem; line-height: 1.35; }
+        .reason-track { margin-top: 4px; background: #0B1220; border: 1px solid #243049;
+                        border-radius: 999px; height: 8px; }
+        .reason-fill { height: 100%; border-radius: 999px; background: #14B8A6; }
         .rule-hot { color: #FBBF24; font-weight: 700; }
         .rule-quiet { color: #94A3B8; }
         [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] {
@@ -283,12 +290,50 @@ def section_title(title: str) -> None:
     st.markdown(f'<div class="card-title">{escape(title)}</div>', unsafe_allow_html=True)
 
 
+def reason_bar_html(reasons: list) -> str:
+    """Horizontal bars for SHAP contributions. Rule sentences stay as text."""
+    parsed: list[tuple[str, float | None]] = []
+    for item in reasons or []:
+        text = reason_text(item).strip()
+        if text:
+            parsed.append((text, reason_contribution(item)))
+    if not parsed:
+        return ""
+    magnitudes = [value for _, value in parsed if value is not None]
+    scale = max(magnitudes) if magnitudes else 1.0
+    rows = []
+    for text, contribution in parsed:
+        bar = ""
+        if contribution is not None and scale > 0:
+            width = max(8.0, min(100.0, 100.0 * contribution / scale))
+            bar = (
+                '<div class="reason-track">'
+                f'<div class="reason-fill" style="width:{width:.1f}%"></div>'
+                "</div>"
+            )
+        rows.append(
+            '<div class="reason-item">'
+            f'<div class="reason-label">{escape(text)}</div>'
+            f"{bar}"
+            "</div>"
+        )
+    return f'<div class="reason-list">{"".join(rows)}</div>'
+
+
+def reason_bars(reasons: list) -> None:
+    html = reason_bar_html(reasons)
+    if not html:
+        st.caption("No plain-language reason for this payment.")
+        return
+    st.markdown(html, unsafe_allow_html=True)
+
+
 def reason_chips(reasons: list, tone: str = "amber") -> None:
     if not reasons:
         st.caption("No plain-language reason for this payment.")
         return
     chips = "".join(
-        f'<span class="chip {tone}">{escape(str(text))}</span>' for text in reasons
+        f'<span class="chip {tone}">{escape(reason_text(text))}</span>' for text in reasons
     )
     st.markdown(f'<div class="chips">{chips}</div>', unsafe_allow_html=True)
 
@@ -358,7 +403,7 @@ def show_decision(result: dict) -> None:
             score_gauge(result["score"], used["review_threshold"], used["block_threshold"])
         with right:
             st.markdown('<div class="fraud-score-label">Why</div>', unsafe_allow_html=True)
-            reason_chips(result["reasons"], tone="amber")
+            reason_bars(result["reasons"])
             st.markdown(
                 '<div class="why-line">'
                 f'<strong>Rules fired:</strong> {escape(rule_names)}'

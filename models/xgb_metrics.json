@@ -1,0 +1,128 @@
+{
+  "model": "XGBClassifier",
+  "model_version": "xgb-v1-2026-12-14",
+  "params": {
+    "tree_method": "hist",
+    "n_jobs": -1,
+    "device": "cpu",
+    "scale_pos_weight": 127.5710332103321,
+    "eval_metric": "aucpr",
+    "early_stopping_rounds": 50,
+    "n_estimators": 2000,
+    "learning_rate": 0.05,
+    "max_depth": 6,
+    "random_state": 42,
+    "enable_categorical": true
+  },
+  "split": {
+    "train_days": [
+      1,
+      60
+    ],
+    "validation_days": [
+      61,
+      75
+    ],
+    "early_stopping": "validation",
+    "test_set_used": false
+  },
+  "n_train": 139371,
+  "n_train_fraud": 1084,
+  "n_val": 33258,
+  "n_val_fraud": 361,
+  "variants": [
+    {
+      "name": "native NaN",
+      "pr_auc": 0.9810868021392334,
+      "best_iteration": 78,
+      "xgb_best_score_aucpr": 0.9813040815490073,
+      "train_seconds": 4.895068699999683,
+      "missing_flags": [],
+      "n_columns": 21
+    },
+    {
+      "name": "median + missing flags",
+      "pr_auc": 0.9822566963706083,
+      "best_iteration": 122,
+      "xgb_best_score_aucpr": 0.9822520181100451,
+      "train_seconds": 5.859136400002171,
+      "missing_flags": [
+        "secs_since_prev_payer_tx_is_missing",
+        "is_new_device_for_payer_is_missing",
+        "amount_over_payer_median_is_missing",
+        "distance_from_home_km_is_missing",
+        "hour_deviation_from_payer_usual_is_missing"
+      ],
+      "n_columns": 26
+    }
+  ],
+  "chosen_variant": "median + missing flags",
+  "pr_auc": 0.9822566963706083,
+  "best_iteration": 122,
+  "train_seconds": 5.859136400002171,
+  "precision_at_recall": {
+    "0.50": {
+      "precision": 0.9950000047683716,
+      "achieved_recall": 0.5512465238571167,
+      "threshold": 0.998105525970459
+    },
+    "0.70": {
+      "precision": 0.9868420958518982,
+      "achieved_recall": 0.8310249447822571,
+      "threshold": 0.9927312731742859
+    },
+    "0.80": {
+      "precision": 0.9868420958518982,
+      "achieved_recall": 0.8310249447822571,
+      "threshold": 0.9927312731742859
+    }
+  },
+  "recall_at_precision_0.90": {
+    "recall": 0.9806094169616699,
+    "achieved_precision": 0.9007633328437805,
+    "threshold": 0.3457516133785248
+  },
+  "per_scenario_at_overall_recall_0.80": {
+    "threshold": 0.9927312731742859,
+    "precision": 0.9868420958518982,
+    "achieved_recall": 0.8310249447822571,
+    "scenarios": {
+      "burst": {
+        "caught": 54,
+        "fraud": 81,
+        "recall": 0.6666666666666666,
+        "label": "54/81"
+      },
+      "account_takeover": {
+        "caught": 44,
+        "fraud": 49,
+        "recall": 0.8979591836734694,
+        "label": "44/49"
+      },
+      "mule_merchant": {
+        "caught": 78,
+        "fraud": 86,
+        "recall": 0.9069767441860465,
+        "label": "78/86"
+      },
+      "tampered_qr": {
+        "caught": 45,
+        "fraud": 48,
+        "recall": 0.9375,
+        "label": "45/48"
+      },
+      "night_high_amount": {
+        "caught": 43,
+        "fraud": 48,
+        "recall": 0.8958333333333334,
+        "label": "43/48"
+      },
+      "social_engineering": {
+        "caught": 36,
+        "fraud": 49,
+        "recall": 0.7346938775510204,
+        "label": "36/49"
+      }
+    }
+  }
+}

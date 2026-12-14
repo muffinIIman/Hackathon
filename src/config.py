@@ -33,6 +33,7 @@ FEATURE_LIST_JSON: Path = MODELS_DIR / "feature_list.json"
 THRESHOLDS_JSON: Path = MODELS_DIR / "thresholds.json"
 MODEL_VERSION_TXT: Path = MODELS_DIR / "model_version.txt"
 METRICS_JSON: Path = MODELS_DIR / "metrics.json"
+BASELINE_METRICS_JSON: Path = MODELS_DIR / "baseline_metrics.json"
 
 # ---------------------------------------------------------------------------
 # Reproducibility
@@ -129,6 +130,33 @@ DEFAULT_REVIEW_THRESHOLD: float = 0.30
 DEFAULT_BLOCK_THRESHOLD: float = 0.80
 MAX_REVIEW_RATE_ON_VAL: float = 0.02
 BLOCK_PRECISION_FLOOR_ON_VAL: float = 0.90   # coach constraint: block-severity rules must hit >=90% precision on val
+
+# ---------------------------------------------------------------------------
+# Model inputs. is_fraud and fraud_scenario are never features.
+# merchant_category is one-hot encoded beside this list, not inside it.
+# ---------------------------------------------------------------------------
+FEATURE_COLUMNS: list[str] = [
+    "payer_cnt_10min",
+    "payer_cnt_1h",
+    "payer_cnt_24h",
+    "payer_amt_sum_1h",
+    "secs_since_prev_payer_tx",
+    "payer_distinct_devices_24h",
+    "is_new_device_for_payer",
+    "device_id_is_missing",
+    "amount_over_payer_median",
+    "amount_zscore_within_category",
+    "distance_from_home_km",
+    "wilaya_mismatch",
+    "location_is_missing",
+    "merchant_age_days",
+    "merchant_new_payers_24h",
+    "is_new_merchant_for_payer",
+    "hour",
+    "is_night",
+    "day_of_week",
+    "hour_deviation_from_payer_usual",
+]
 
 
 def ensure_dirs() -> None:

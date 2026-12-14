@@ -31,39 +31,10 @@ from src import config
 from src.wilaya_data import WILAYA_CENTROIDS, haversine_km
 
 
-# ---------------------------------------------------------------------------
-# Canonical feature list (the order the model will see)
-# ---------------------------------------------------------------------------
-FEATURE_COLUMNS: list[str] = [
-    # Velocity (past-only)
-    "payer_cnt_10min",
-    "payer_cnt_1h",
-    "payer_cnt_24h",
-    "payer_amt_sum_1h",
-    "secs_since_prev_payer_tx",
-    "payer_distinct_devices_24h",
-    # Device
-    "is_new_device_for_payer",
-    "device_id_is_missing",
-    # device_os_is_missing dropped: identical signal to device_id_is_missing
-    # (the generator and all real-world ingestion drop both together).
-    # Amount
-    "amount_over_payer_median",
-    "amount_zscore_within_category",
-    # Location
-    "distance_from_home_km",
-    "wilaya_mismatch",
-    "location_is_missing",
-    # Merchant
-    "merchant_age_days",
-    "merchant_new_payers_24h",
-    "is_new_merchant_for_payer",
-    # Time
-    "hour",
-    "is_night",
-    "day_of_week",
-    "hour_deviation_from_payer_usual",
-]
+# Canonical feature order lives in config so training and feature code share it.
+# Re-exported here for existing imports. device_os_is_missing is not included:
+# it duplicates device_id_is_missing.
+FEATURE_COLUMNS: list[str] = config.FEATURE_COLUMNS
 
 # Night window per the brief: 01:00-05:00 inclusive-exclusive (hours 1-4).
 NIGHT_HOURS = {1, 2, 3, 4}

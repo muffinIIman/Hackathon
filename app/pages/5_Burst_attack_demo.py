@@ -99,7 +99,7 @@ def render() -> None:
     bundle = shell(
         "burst",
         "Burst attack demo",
-        "Small payments, one after another, from a device this payer has never used",
+        "Several small payments from a new device",
     )
     raw = bundle["raw"]
     payers = bundle["payers"]

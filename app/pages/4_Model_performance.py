@@ -102,7 +102,7 @@ def _kpis(report: dict) -> str:
     return f'<div class="kpi-grid">{"".join(parts)}</div>'
 
 
-def _pr_chart(curve: dict) -> None:
+def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
     points = curve["points"]
     review = curve["operating_points"]["review"]
     block = curve["operating_points"]["block"]
@@ -132,7 +132,7 @@ def _pr_chart(curve: dict) -> None:
                 name=f"{label} {float(point['threshold']):.3f}",
                 marker={
                     "color": color,
-                    "size": 14,
+                    "size": 16 if zoom else 14,
                     "symbol": symbol,
                     "line": {"color": "#0B1220", "width": 1},
                 },
@@ -142,12 +142,39 @@ def _pr_chart(curve: dict) -> None:
                 ),
             )
         )
+    if zoom:
+        for point, color, name, ax, ay in (
+            (review, "#FBBF24", "Review", 36, 54),
+            (block, "#F87171", "Block", -48, -58),
+        ):
+            if point["precision"] is None:
+                continue
+            figure.add_annotation(
+                x=float(point["recall"]),
+                y=float(point["precision"]),
+                text=(
+                    f"{name}<br>{100 * float(point['precision']):.1f}% precision"
+                    f"<br>{100 * float(point['recall']):.1f}% recall"
+                ),
+                showarrow=True,
+                arrowhead=0,
+                arrowwidth=1.2,
+                arrowcolor=color,
+                ax=ax,
+                ay=ay,
+                font={"color": color, "size": 12},
+                bgcolor="#111A2E",
+                bordercolor=color,
+                borderwidth=1,
+                borderpad=4,
+                align="left",
+            )
     figure.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font={"family": "system-ui, sans-serif", "color": "#E2E8F0"},
         margin={"l": 8, "r": 8, "t": 36, "b": 8},
-        height=400,
+        height=460 if zoom else 400,
         legend={
             "orientation": "h",
             "yanchor": "bottom",
@@ -157,13 +184,14 @@ def _pr_chart(curve: dict) -> None:
             "font": {"size": 12, "color": "#E2E8F0"},
         },
     )
+    span = [0.80, 1.00] if zoom else [0, 1.02]
     axis = {
         "gridcolor": "#243049",
         "zerolinecolor": "#243049",
         "linecolor": "#243049",
         "tickfont": {"color": "#94A3B8"},
         "title_font": {"color": "#94A3B8"},
-        "range": [0, 1.02],
+        "range": span,
     }
     figure.update_xaxes(title_text="Recall", **axis)
     figure.update_yaxes(title_text="Precision", **axis)
@@ -351,6 +379,14 @@ def render() -> None:
         with st.container(border=True):
             section_title("Precision–recall curve")
             _pr_chart(curve)
+            st.markdown(
+                '<div class="card-title" style="margin-top:8px">Zoomed view</div>'
+                '<div class="prose" style="margin-bottom:8px">'
+                "Recall and precision from 0.80 to 1.00, so the review and block points separate."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            _pr_chart(curve, zoom=True)
             review = curve["operating_points"]["review"]
             block = curve["operating_points"]["block"]
             st.markdown(

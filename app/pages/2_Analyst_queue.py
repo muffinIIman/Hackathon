@@ -20,8 +20,8 @@ st.set_page_config(
     layout="wide",
 )
 
-from app.common import reason_bars, shell, simulated_tag
-from src.db import get_review_queue, list_log_rows, record_disposition
+from app.common import is_demo_case, reason_bars, review_origin, shell, simulated_tag, visible_reviews
+from src.db import list_log_rows, record_disposition
 
 
 def _act(transaction_id: str, disposition: str, analyst: str, note: str) -> None:
@@ -44,17 +44,24 @@ def _case(item: dict) -> None:
     transaction_id = item["transaction_id"]
     when = pd.Timestamp(payment["timestamp"]).strftime("%Y-%m-%d %H:%M")
     amount = float(payment.get("amount_dzd") or 0)
+    tone, origin = review_origin(item)
+    demo = '<span class="origin-tag demo">DEMO</span>' if is_demo_case(item) else ""
     with st.container(border=True):
         st.markdown(
+            '<div class="queue-card"></div>'
             '<div class="q-top">'
             f'<div class="q-payer">{escape(str(payment.get("payer_id")))} · '
             f'{escape(str(payment.get("payer_home_wilaya") or "—"))}</div>'
             f'<div class="q-score">{float(item["score"]):.4f}</div>'
             "</div>"
-            f'<div class="q-meta">{amount:,.0f} DZD · {escape(str(payment.get("merchant_category") or "—"))} · {when}</div>',
+            f'<div class="q-meta">{amount:,.0f} DZD · {escape(str(payment.get("merchant_category") or "—"))} · {when}</div>'
+            '<div class="tag-row">'
+            f'<span class="origin-tag {tone}">{escape(origin)}</span>'
+            f"{demo}</div>",
             unsafe_allow_html=True,
         )
         reason_bars(item["reasons"])
+        st.markdown('<div class="queue-actions"></div>', unsafe_allow_html=True)
         fraud, legit, escalate = st.columns(3)
         with fraud:
             st.markdown('<span class="slot-fraud"></span>', unsafe_allow_html=True)
@@ -81,7 +88,8 @@ def _case(item: dict) -> None:
 
 def render() -> None:
     shell("queue", "Analyst queue", "Open reviews, highest score first")
-    queue = get_review_queue()
+    show_demo = st.toggle("Show demo cases", value=True, key="show_demo_cases")
+    queue = visible_reviews(show_demo)
     if not queue:
         st.info("No review case is waiting.")
     for start in range(0, len(queue), 3):

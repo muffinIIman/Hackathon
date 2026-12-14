@@ -56,13 +56,13 @@ def _html_table(rows: list[list[str]]) -> str:
     parts = ["<table class='pct'><thead><tr>"]
     for index, cell in enumerate(head):
         kind = "num" if index else ""
-        parts.append(f"<th class='{kind}'>{html_escape(cell)}</th>")
+        parts.append(f"<th class='{kind}'>{html_escape(cell.replace('`', ''))}</th>")
     parts.append("</tr></thead><tbody>")
     for row in body:
         parts.append("<tr>")
         for index, cell in enumerate(row):
             kind = "num" if index else ""
-            parts.append(f"<td class='{kind}'>{html_escape(cell)}</td>")
+            parts.append(f"<td class='{kind}'>{html_escape(cell.replace('`', ''))}</td>")
         parts.append("</tr>")
     parts.append("</tbody></table>")
     return "".join(parts)
@@ -74,7 +74,7 @@ def render() -> None:
     shell(
         "about",
         "About the data",
-        "Synthetic payments generated on this laptop. Not real customers.",
+        "Synthetic payments. Not real customers.",
     )
     rate = 100.0 * int(data["fraud_count"]) / int(data["rows"])
     left, right = st.columns(2)
@@ -106,11 +106,15 @@ def render() -> None:
 
     tables = _markdown_tables(_COMPARISON.read_text(encoding="utf-8"))
     titles = ("v1 and v2", "Fraud caught by scenario")
-    for (caption, rows), title in zip(tables, titles):
+    notes = (
+        "Measured on the test period, never used for training. Both sets are synthetic.",
+        "Fraud caught by scenario, measured on the test period.",
+    )
+    for (_, rows), title, note in zip(tables, titles, notes):
         with st.container(border=True):
             st.markdown(
                 f'<div class="card-title">{title}</div>'
-                f'<div class="prose" style="margin-bottom:12px">{escape(caption)}</div>'
+                f'<div class="prose" style="margin-bottom:12px">{escape(note)}</div>'
                 + _html_table(rows),
                 unsafe_allow_html=True,
             )

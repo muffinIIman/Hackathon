@@ -79,24 +79,50 @@ def inject_css() -> None:
         [data-testid="stHeader"] {
           font-family: system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
         }
-        [data-testid="stMain"] .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; }
+        [data-testid="stHeader"] { background: #0B1220; }
+        [data-testid="stDecoration"] { display: none; }
+        [data-testid="stMain"] .block-container,
+        [data-testid="stMainBlockContainer"] {
+          padding-top: 5.25rem; padding-bottom: 2.2rem;
+          padding-left: 1.25rem; padding-right: 1.25rem;
+        }
         [data-testid="stMain"] [data-testid="stHorizontalBlock"] { gap: 16px; }
         [data-testid="stMain"] [data-testid="stVerticalBlock"] { gap: 16px; }
         [data-testid="stSidebar"] { border-right: 1px solid #243049; }
         [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 6px; }
         .side-brand { font-size: 1.02rem; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
         .side-sub { color: #64748B; font-size: 0.75rem; margin-top: 2px; }
-        .nav-badge { display: inline-block; background: #3F2E12; color: #FBBF24;
-                     border-radius: 999px; padding: 2px 8px; font-weight: 700; font-size: 0.75rem; }
+        .nav-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 0; }
+        .nav-row { display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+                   box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 14px;
+                   border: 1px solid transparent; border-radius: 12px; color: #E2E8F0;
+                   text-decoration: none; font-weight: 600; font-size: 0.92rem; line-height: 1.2; }
+        .nav-row .nav-label { text-align: left; }
+        .nav-row .nav-icon { width: 20px; height: 20px; flex: 0 0 20px; }
+        .nav-row:hover { background: #111A2E; color: #E2E8F0; text-decoration: none; }
+        .nav-row.active { background: #134E4A; color: #5EEAD4; border-color: #14B8A6; }
+        [data-testid="stSidebar"] a.nav-row,
+        [data-testid="stSidebar"] a.nav-row:visited { color: #E2E8F0; text-decoration: none; }
+        [data-testid="stSidebar"] a.nav-row.active,
+        [data-testid="stSidebar"] a.nav-row.active:visited { color: #5EEAD4; }
+        .nav-badge { display: inline-flex; align-items: center; justify-content: center;
+                     margin-left: auto; background: #3F2E12; color: #FBBF24;
+                     border-radius: 999px; min-width: 22px; height: 22px; padding: 0 8px;
+                     font-weight: 700; font-size: 0.75rem; }
         .offline-card { margin-top: 22px; background: #111A2E; border: 1px solid #243049;
                         border-radius: 12px; padding: 16px 16px; color: #94A3B8;
                         font-size: 0.82rem; line-height: 1.5; }
         .offline-card strong { display: block; color: #E2E8F0; margin-bottom: 4px; }
-        .page-title { font-size: 26px; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
-        .page-sub { color: #94A3B8; font-size: 0.92rem; margin-top: 4px; }
-        .pills { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
+        .page-head { display: flex; align-items: center; justify-content: space-between;
+                     gap: 12px; min-height: 64px; }
+        .page-head-text { flex: 1 1 auto; min-width: min-content; }
+        .page-title { font-size: 26px; font-weight: 700; color: #E2E8F0; line-height: 1.15; white-space: nowrap; }
+        .page-sub { color: #94A3B8; font-size: 0.92rem; margin-top: 4px; white-space: nowrap; }
+        .pills { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: nowrap;
+                 align-items: center; flex: 0 0 auto; }
         .pill { background: #111A2E; color: #E2E8F0; border: 1px solid #243049;
-                border-radius: 999px; padding: 5px 12px; font-size: 0.75rem; font-weight: 700; }
+                border-radius: 999px; padding: 4px 8px; font-size: 0.7rem; font-weight: 700;
+                white-space: nowrap; }
         .pill.synth { background: #3F2E12; color: #FBBF24; border-color: #92400E; }
         .pill.mono, .mono { font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace; }
         .card-title { font-size: 1.05rem; font-weight: 700; color: #E2E8F0; margin: 0 0 12px; }
@@ -169,13 +195,47 @@ def inject_css() -> None:
         .reason-track { margin-top: 4px; background: #0B1220; border: 1px solid #243049;
                         border-radius: 999px; height: 8px; }
         .reason-fill { height: 100%; border-radius: 999px; background: #14B8A6; }
+        .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+        .origin-tag { display: inline-flex; align-items: center; border-radius: 999px;
+                      padding: 3px 10px; font-size: 0.72rem; font-weight: 700; line-height: 1.3; }
+        .origin-tag.model { background: #134E4A; color: #5EEAD4; border: 1px solid #14B8A6; }
+        .origin-tag.rule { background: #3F2E12; color: #FBBF24; border: 1px solid #92400E; }
+        .origin-tag.demo { background: #1E293B; color: #E2E8F0; border: 1px solid #64748B;
+                           letter-spacing: 0.06em; }
+        .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .flow-step { background: #0B1220; border: 1px solid #243049; border-radius: 999px;
+                     padding: 8px 14px; color: #E2E8F0; font-weight: 700; font-size: 0.88rem; }
+        .flow-arrow { color: #14B8A6; font-weight: 700; }
+        .activity-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 150px 72px 148px;
+                        gap: 12px; align-items: center; padding: 10px 0;
+                        border-bottom: 1px solid #1E293B; color: #E2E8F0; font-size: 0.88rem; }
+        .activity-row span:last-child { color: #94A3B8; text-align: right; }
+        [data-testid="stHorizontalBlock"]:has(.queue-card) { align-items: stretch; }
+        [data-testid="stColumn"]:has(.queue-card) { align-self: stretch; display: flex; flex-direction: column; }
+        [data-testid="stColumn"]:has(.queue-card) > [data-testid="stVerticalBlock"] {
+          flex: 1 1 auto; display: flex; flex-direction: column;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) {
+          flex: 1 1 auto !important; height: 100% !important;
+          display: flex !important; flex-direction: column !important;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) > [data-testid="stVerticalBlock"] {
+          flex: 1 1 auto !important; display: flex !important; flex-direction: column !important;
+        }
+        [data-testid="stElementContainer"]:has(.queue-actions) { margin-top: auto !important; }
         .rule-hot { color: #FBBF24; font-weight: 700; }
         .rule-quiet { color: #94A3B8; }
         [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] {
-          background: #0B1220; border: 1px solid #243049; border-radius: 12px;
-          padding: 4px; gap: 4px; width: 100%;
+          display: flex; flex-wrap: nowrap; background: #0B1220; border: 1px solid #243049;
+          border-radius: 12px; padding: 4px; gap: 4px; width: 100%;
         }
-        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] > * { flex: 1 1 0; }
+        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] > * {
+          flex: 1 1 auto; min-width: max-content;
+        }
+        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] label,
+        [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] p {
+          white-space: nowrap; word-break: keep-all; overflow-wrap: normal;
+        }
         [data-testid="stMain"] [data-testid="stRadio"] label:has(input:checked) {
           background: #14B8A6; border-radius: 8px;
         }
@@ -212,11 +272,15 @@ def inject_css() -> None:
         }
         @media (max-width: 800px) {
           .kpi-grid, .profile-grid { grid-template-columns: 1fr; }
-          .bar-row { grid-template-columns: 1fr; }
-          .pills { justify-content: flex-start; }
+          .bar-row, .activity-row { grid-template-columns: 1fr; }
+          .page-head { flex-wrap: wrap; align-items: flex-start; }
+          .pills { justify-content: flex-start; flex-wrap: wrap; }
           [data-testid="stMain"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
           [data-testid="stMain"] [data-testid="column"] {
             width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
+          }
+          [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stColumn"] {
+            width: auto !important; flex: 1 1 0 !important; min-width: 0 !important;
           }
         }
         </style>
@@ -225,10 +289,81 @@ def inject_css() -> None:
     )
 
 
-def _sidebar(page_id: str) -> None:
+def is_demo_case(item: dict) -> bool:
+    """A burst-demo payment stores a demo flag on the logged payment."""
+    payment = item.get("payment") or {}
+    return bool(payment.get("demo"))
+
+
+def review_origin(item: dict) -> tuple[str, str]:
+    """Why a case is in review: the model, or the rule that overrode an approve."""
+    model = str(item.get("model_decision") or "")
+    names = [
+        str(rule.get("name"))
+        for rule in (item.get("rules_fired") or [])
+        if isinstance(rule, dict) and rule.get("name")
+    ]
+    if model == "approve" and names:
+        return "rule", "Sent by rule: " + ", ".join(names)
+    return "model", "Sent by model"
+
+
+def visible_reviews(show_demo: bool = True) -> list[dict]:
     from src.db import get_review_queue
 
-    open_reviews = len(get_review_queue())
+    queue = get_review_queue()
+    if show_demo:
+        return queue
+    return [item for item in queue if not is_demo_case(item)]
+
+
+def payment_clocks() -> dict[str, str]:
+    """Payment timestamps already stored on each logged decision."""
+    import sqlite3
+
+    path = config.APP_DB
+    if not path.is_file():
+        return {}
+    conn = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+    try:
+        rows = conn.execute(
+            "SELECT transaction_id, json_extract(payment_json, '$.timestamp') FROM decisions"
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(tid): "" if stamp is None else str(stamp) for tid, stamp in rows}
+
+
+def _nav_svg(filename: str) -> str:
+    svg = (ASSETS / filename).read_text(encoding="utf-8").strip()
+    if svg.startswith("<svg "):
+        svg = '<svg class="nav-icon" ' + svg[len("<svg ") :]
+    return svg
+
+
+def _page_href(script: str) -> str:
+    if script == "Home.py":
+        return "/"
+    stem = Path(script).stem
+    prefix, _, rest = stem.partition("_")
+    if prefix.isdigit() and rest:
+        stem = rest
+    return f"/{stem}"
+
+
+def _sidebar(page_id: str) -> None:
+    show_demo = bool(st.session_state.get("show_demo_cases", True))
+    open_reviews = len(visible_reviews(show_demo))
+    rows = []
+    for key, label, icon_file, path in NAV:
+        active = " active" if key == page_id else ""
+        badge = f'<span class="nav-badge">{open_reviews}</span>' if key == "queue" else ""
+        rows.append(
+            f'<a class="nav-row{active}" href="{_page_href(path)}">'
+            f"{_nav_svg(icon_file)}"
+            f'<span class="nav-label">{escape(label)}</span>'
+            f"{badge}</a>"
+        )
     with st.sidebar:
         mark, name = st.columns([0.28, 0.72], vertical_alignment="center")
         with mark:
@@ -239,23 +374,7 @@ def _sidebar(page_id: str) -> None:
                 '<div class="side-sub">Instant payments · DZD</div>',
                 unsafe_allow_html=True,
             )
-        st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-        for key, label, icon_file, path in NAV:
-            icon_col, label_col, badge_col = st.columns([0.18, 0.62, 0.2], vertical_alignment="center")
-            with icon_col:
-                st.image(str(icon_path(icon_file[:-4])), width=20)
-            with label_col:
-                if st.button(
-                    label,
-                    key=f"nav_{key}",
-                    type="primary" if key == page_id else "secondary",
-                    width="stretch",
-                ):
-                    if key != page_id:
-                        st.switch_page(path)
-            with badge_col:
-                if key == "queue":
-                    st.markdown(f'<span class="nav-badge">{open_reviews}</span>', unsafe_allow_html=True)
+        st.markdown(f'<nav class="nav-list">{"".join(rows)}</nav>', unsafe_allow_html=True)
         st.markdown(
             '<div class="offline-card"><strong>Running offline</strong>'
             "All scoring local<br>0 network calls</div>",
@@ -268,21 +387,18 @@ def shell(page_id: str, title: str, subtitle: str) -> dict:
     inject_css()
     bundle = runtime()
     _sidebar(page_id)
-    title_col, pill_col = st.columns([1.5, 1], vertical_alignment="center")
-    with title_col:
-        st.markdown(
-            f'<div class="page-title">{escape(title)}</div>'
-            f'<div class="page-sub">{escape(subtitle)}</div>',
-            unsafe_allow_html=True,
-        )
-    with pill_col:
-        st.markdown(
-            '<div class="pills">'
-            '<span class="pill synth">SYNTHETIC DATA</span>'
-            f'<span class="pill mono">model {escape(bundle["version"])}</span>'
-            "</div>",
-            unsafe_allow_html=True,
-        )
+    st.markdown(
+        '<div class="page-head">'
+        '<div class="page-head-text">'
+        f'<div class="page-title">{escape(title)}</div>'
+        f'<div class="page-sub">{escape(subtitle)}</div>'
+        "</div>"
+        '<div class="pills">'
+        '<span class="pill synth">SYNTHETIC DATA</span>'
+        f'<span class="pill mono">model {escape(bundle["version"])}</span>'
+        "</div></div>",
+        unsafe_allow_html=True,
+    )
     return bundle
 
 
@@ -543,6 +659,15 @@ def runtime() -> dict:
     raw["day"] = _day_index(raw["timestamp"])
     raw = raw.sort_values(["timestamp", "transaction_id"]).reset_index(drop=True)
     payer_index, merchant_index = _indexes(raw)
+    if payer_index:
+        default_payer = max(payer_index, key=lambda pid: len(payer_index[pid]))
+        usual_merchants = Counter(
+            raw.iloc[payer_index[default_payer]]["merchant_id"].astype(str)
+        )
+        default_merchant = usual_merchants.most_common(1)[0][0]
+    else:
+        default_payer = ""
+        default_merchant = ""
     return {
         "model": model,
         "preprocess": preprocess,
@@ -555,6 +680,8 @@ def runtime() -> dict:
         "last_ts": raw["timestamp"].max(),
         "payers": sorted(payer_index),
         "merchants": sorted(merchant_index),
+        "default_payer": default_payer,
+        "default_merchant": default_merchant,
         "wilayas": sorted(WILAYA_CENTROIDS),
     }
 

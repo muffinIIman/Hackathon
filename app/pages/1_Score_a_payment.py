@@ -80,7 +80,11 @@ def render() -> None:
         "One payment, scored from this payer's own history",
     )
     default_when = bundle["last_ts"].to_pydatetime() + timedelta(minutes=1)
-    left, right = st.columns([1.05, 1])
+    payers = bundle["payers"]
+    merchants = bundle["merchants"]
+    payer_index = payers.index(bundle["default_payer"]) + 1 if bundle["default_payer"] in payers else (1 if payers else 0)
+    merchant_index = merchants.index(bundle["default_merchant"]) if bundle["default_merchant"] in merchants else 0
+    left, right = st.columns([1.35, 1])
     with left:
         with st.container(border=True):
             section_title("Score a payment")
@@ -88,8 +92,8 @@ def render() -> None:
             amount = amount_col.number_input("Amount DZD", min_value=0.0, value=500.0, step=50.0)
             payer_choice = payer_col.selectbox(
                 "Payer",
-                ["Type a payer id", *bundle["payers"]],
-                index=1 if bundle["payers"] else 0,
+                ["Type a payer id", *payers],
+                index=payer_index,
             )
             typed_payer = ""
             typed_home = bundle["wilayas"][0]
@@ -97,7 +101,7 @@ def render() -> None:
                 typed_payer = st.text_input("Payer id", value="")
                 typed_home = st.selectbox("Home wilaya for a new payer", bundle["wilayas"])
             merchant_col, when_col = st.columns(2)
-            merchant_id = merchant_col.selectbox("Merchant", bundle["merchants"])
+            merchant_id = merchant_col.selectbox("Merchant", merchants, index=merchant_index)
             when = when_col.datetime_input("Date and time", value=default_when)
             device_choice = st.radio("Device", ["Usual", "New", "Missing"], horizontal=True)
             location_choice = st.radio(

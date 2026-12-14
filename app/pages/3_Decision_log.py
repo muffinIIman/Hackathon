@@ -19,8 +19,9 @@ st.set_page_config(
     layout="wide",
 )
 
-from app.common import section_title, shell
+from app.common import payment_clocks, section_title, shell
 from src.db import list_log_rows
+from src.explain import reason_text
 
 _RULES = ("BURST", "ATO", "YOUNG_MERCHANT_SPIKE", "HARD_BLOCK")
 _DECISION_STYLE = {
@@ -59,25 +60,49 @@ def _paint_analyst(value: str) -> str:
     return ""
 
 
+def _paint_amount(_: object) -> str:
+    return _SCORE_STYLE + "; text-align: right"
+
+
+def _clock(stamp: str) -> tuple[str, str]:
+    text = str(stamp).replace("T", " ")
+    return text[:16], text[:10]
+
+
+def _short_reason(reasons: list) -> tuple[str, str]:
+    if not reasons:
+        return "—", "—"
+    full = reason_text(reasons[0]).strip() or "—"
+    if len(full) <= 64:
+        return full, full
+    return full[:63].rstrip() + "…", full
+
+
 def render() -> None:
     shell("log", "Decision log", "Every scored payment in the local log")
     rows = list_log_rows()
-    frame = pd.DataFrame(
-        [
+    clocks = payment_clocks()
+    built = []
+    for row in rows:
+        when, day = _clock(clocks.get(row["transaction_id"]) or row["scored_at"])
+        short, full = _short_reason(row["reasons"])
+        built.append(
             {
-                "date": str(row["scored_at"])[:10],
-                "Time": str(row["scored_at"]).replace("T", " ")[:16],
+                "date": day,
+                "Time": when,
                 "Payer": row["payer_id"],
-                "Amount": row["amount_dzd"],
-                "Score": row["score"],
+                "Amount": f"{float(row['amount_dzd']):,.2f} DZD",
+                "Score": f"{float(row['score']):.4f}",
                 "Decision": row["decision"],
+                "Reason": short,
                 "Analyst": _analyst_label(row),
                 "rules_fired": _rule_names(row["rules_fired"]),
                 "disposition": row["disposition"] or "",
+                "Scored at": str(row["scored_at"]).replace("T", " "),
+                "Reason full": full,
             }
-            for row in rows
-        ]
-    )
+        )
+    frame = pd.DataFrame(built)
     with st.container(border=True):
         header = st.empty()
         if frame.empty:
@@ -110,7 +135,11 @@ def render() -> None:
         elif disposition != "All":
             view = view.loc[view["disposition"] == disposition]
 
-        shown = view.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Analyst"]]
+        shown = view.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Reason", "Analyst"]]
+        download = view.loc[
+            :,
+            ["Time", "Payer", "Amount", "Score", "Decision", "Reason full", "Analyst", "Scored at"],
+        ].rename(columns={"Reason full": "Reason"})
         with header.container():
             title_col, download_col = st.columns([3, 1], vertical_alignment="center")
             with title_col:
@@ -118,15 +147,18 @@ def render() -> None:
             with download_col:
                 st.download_button(
                     "Download CSV",
-                    data=shown.to_csv(index=False).encode("utf-8"),
+                    data=download.to_csv(index=False).encode("utf-8"),
                     file_name="decisions.csv",
                     mime="text/csv",
                     width="stretch",
                 )
         pd.set_option("styler.render.max_elements", max(int(shown.size), 1))
-        styled = shown.style.map(_paint_decision, subset=["Decision"]).map(
-            _paint_score, subset=["Score"]
-        ).map(_paint_analyst, subset=["Analyst"])
+        styled = (
+            shown.style.map(_paint_decision, subset=["Decision"])
+            .map(_paint_score, subset=["Score"])
+            .map(_paint_amount, subset=["Amount"])
+            .map(_paint_analyst, subset=["Analyst"])
+        )
         st.dataframe(styled, hide_index=True, height=560, width="stretch")
 
 

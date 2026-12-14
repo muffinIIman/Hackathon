@@ -18,8 +18,54 @@ st.set_page_config(
     layout="wide",
 )
 
+from html import escape
+
 from app.common import shell
 from src import config
+
+_COMPARISON = config.PROJECT_ROOT / "models" / "comparison_v1_v2.md"
+
+
+def _markdown_tables(text: str) -> list[tuple[str, list[list[str]]]]:
+    tables: list[tuple[str, list[list[str]]]] = []
+    caption: list[str] = []
+    rows: list[list[str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+            if cells and all(set(cell) <= set("-: ") and cell for cell in cells):
+                continue
+            rows.append(cells)
+            continue
+        if rows:
+            tables.append((" ".join(caption).strip(), rows))
+            rows = []
+            caption = []
+        elif stripped and not stripped.startswith("#"):
+            caption.append(stripped)
+    if rows:
+        tables.append((" ".join(caption).strip(), rows))
+    return tables
+
+
+def _html_table(rows: list[list[str]]) -> str:
+    from html import escape as html_escape
+
+    head, body = rows[0], rows[1:]
+    parts = ["<table class='pct'><thead><tr>"]
+    for index, cell in enumerate(head):
+        kind = "num" if index else ""
+        parts.append(f"<th class='{kind}'>{html_escape(cell)}</th>")
+    parts.append("</tr></thead><tbody>")
+    for row in body:
+        parts.append("<tr>")
+        for index, cell in enumerate(row):
+            kind = "num" if index else ""
+            parts.append(f"<td class='{kind}'>{html_escape(cell)}</td>")
+        parts.append("</tr>")
+    parts.append("</tbody></table>")
+    return "".join(parts)
 
 
 def render() -> None:
@@ -55,6 +101,17 @@ def render() -> None:
                 f'{int(report["test_period"]["rows"]):,} payments. '
                 "The model, the cutoffs and the rules were fit without the test days. "
                 "Scoring uses only payments that happened earlier.</div>",
+                unsafe_allow_html=True,
+            )
+
+    tables = _markdown_tables(_COMPARISON.read_text(encoding="utf-8"))
+    titles = ("v1 and v2", "Fraud caught by scenario")
+    for (caption, rows), title in zip(tables, titles):
+        with st.container(border=True):
+            st.markdown(
+                f'<div class="card-title">{title}</div>'
+                f'<div class="prose" style="margin-bottom:12px">{escape(caption)}</div>'
+                + _html_table(rows),
                 unsafe_allow_html=True,
             )
 

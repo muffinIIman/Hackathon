@@ -40,7 +40,7 @@ NAV = (
     ("queue", "Analyst queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
     ("log", "Decision log", "nav_log.svg", "pages/3_Decision_log.py"),
     ("performance", "Model performance", "nav_performance.svg", "pages/4_Model_performance.py"),
-    ("burst", "Burst attack demo", "nav_burst.svg", "pages/5_Burst_attack.py"),
+    ("burst", "Burst attack demo", "nav_burst.svg", "pages/5_Burst_attack_demo.py"),
     ("about", "About the data", "nav_about.svg", "pages/6_About_the_data.py"),
 )
 SCENARIO_LABELS = {
@@ -148,6 +148,19 @@ def inject_css() -> None:
         .q-meta { color: #94A3B8; font-size: 0.82rem; margin: 4px 0 8px; }
         .prose { color: #94A3B8; line-height: 1.55; }
         .prose strong { color: #E2E8F0; }
+        .pct { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+        .pct th { text-align: left; color: #64748B; font-weight: 700; font-size: 0.72rem;
+                  letter-spacing: 0.04em; text-transform: uppercase;
+                  border-bottom: 1px solid #243049; padding: 8px 10px; }
+        .pct td { color: #E2E8F0; border-bottom: 1px solid #1E293B; padding: 8px 10px; }
+        .pct th.num, .pct td.num { text-align: right;
+                  font-family: ui-monospace, "Cascadia Mono", "Segoe UI Mono", monospace; }
+        .burst-line { display: grid; grid-template-columns: 108px 88px 96px 92px 1fr; gap: 8px;
+                      align-items: start; padding: 10px 0; border-bottom: 1px solid #1E293B; }
+        .burst-alert { background: #3F2E12; color: #FBBF24; border: 1px solid #92400E;
+                       border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-weight: 700; }
+        .rule-hot { color: #FBBF24; font-weight: 700; }
+        .rule-quiet { color: #94A3B8; }
         [data-testid="stMain"] [data-testid="stRadio"] [role="radiogroup"] {
           background: #0B1220; border: 1px solid #243049; border-radius: 12px;
           padding: 4px; gap: 4px; width: 100%;

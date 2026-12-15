@@ -1000,7 +1000,9 @@ def show_decision(result: dict) -> None:
 @st.cache_resource
 def evaluation() -> dict:
     """Saved test reports. Read only; nothing is rescored."""
-    current = json.loads((config.PROJECT_ROOT / "models" / "test_metrics_v2.json").read_text(encoding="utf-8"))
+    final = config.PROJECT_ROOT / "models" / "test_metrics_final.json"
+    fallback = config.PROJECT_ROOT / "models" / "test_metrics_v2.json"
+    current = json.loads((final if final.is_file() else fallback).read_text(encoding="utf-8"))
     previous = json.loads((config.PROJECT_ROOT / "models" / "test_metrics_v1.json").read_text(encoding="utf-8"))
     current["v1_pr_auc"] = float(previous["model_alone"]["pr_auc"])
     return current

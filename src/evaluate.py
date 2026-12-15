@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
@@ -32,6 +33,7 @@ from src.train_baseline import SCENARIOS
 _DECISIONS = ("approve", "review", "block")
 _RANK = {"approve": 0, "review": 1, "block": 2}
 _OUT = config.MODELS_DIR / "test_metrics_v2.json"
+_FINAL = config.MODELS_DIR / "test_metrics_final.json"
 _V1_OUT = config.MODELS_DIR / "test_metrics_v1.json"
 _COMPARISON = config.MODELS_DIR / "comparison_v1_v2.md"
 _CURVE_OUT = config.MODELS_DIR / "test_curve_v2.json"
@@ -488,6 +490,74 @@ def evaluate_test() -> dict[str, Any]:
     _OUT.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     _write_curve_file(build_test_curve(y, scores, review, block, version))
     return payload
+
+
+def _git_commit() -> str:
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"],
+        cwd=config.PROJECT_ROOT,
+        text=True,
+    ).strip()
+
+
+def evaluate_final() -> tuple[dict[str, Any], dict[str, float]]:
+    """Score days 76–90 once with the current rules.
+
+    Writes ``models/test_metrics_final.json`` and leaves the v2 report, the
+    curve, and the comparison note untouched. The model and the thresholds
+    are read, not changed.
+    """
+    model, preprocess = load_model()
+    version = config.MODEL_VERSION_TXT.read_text(encoding="utf-8").strip()
+    if preprocess["model_version"] != version:
+        raise RuntimeError(
+            f"preprocess.json model_version {preprocess['model_version']!r} "
+            f"does not match {version!r}."
+        )
+    review, block = _load_saved_cutoffs(version)
+    dataset, test = _load_test()
+
+    y = test["is_fraud"].to_numpy(dtype=int)
+    scores = model.predict_proba(prepare_features(test, preprocess))[:, 1]
+    model_rank = np.array(
+        [_RANK[_model_decision(float(score), review, block)] for score in scores],
+        dtype=np.int8,
+    )
+    fired = apply_rules_vectorized(test, test)
+    final_rank = np.maximum(model_rank, _rule_ranks(fired))
+
+    payload = {
+        "model_version": version,
+        "evaluated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "git_commit": _git_commit(),
+        "evaluated_on": "test days 76-90",
+        "dataset": dataset,
+        "test_period": {
+            "rows": int(len(test)),
+            "payers": int(test["payer_id"].nunique()),
+            "merchants": int(test["merchant_id"].nunique()),
+            "fraud_count": int(y.sum()),
+            "legit_count": int((y == 0).sum()),
+        },
+        "thresholds_used": {
+            "review_threshold": review,
+            "block_threshold": block,
+        },
+        "model_alone": _operating_point(test, y, model_rank, scores),
+        "model_plus_rules": _operating_point(test, y, final_rank, scores),
+        "rules_review_where_model_approved": _reviews_where_model_approved(y, model_rank, fired),
+    }
+    amounts = test["amount_dzd"].to_numpy(dtype=float)
+    fraud = y == 1
+    caught = fraud & (final_rank >= _RANK["review"])
+    missed = fraud & (final_rank == _RANK["approve"])
+    money = {
+        "fraud_dzd": float(amounts[fraud].sum()),
+        "caught_dzd": float(amounts[caught].sum()),
+        "missed_dzd": float(amounts[missed].sum()),
+    }
+    _FINAL.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload, money
 
 
 def _print_block(title: str, block: dict[str, Any], n_legit: int) -> None:

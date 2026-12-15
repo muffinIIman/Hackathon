@@ -66,6 +66,17 @@ def test_saved_v2_curve_matches_the_metrics_report() -> None:
     assert all(row["reached"] for row in curve["tradeoff"])
 
 
+def test_pages_prefer_the_final_report_and_keep_v2() -> None:
+    common = (ROOT / "app" / "common.py").read_text(encoding="utf-8")
+    assert "test_metrics_final.json" in common
+    assert "test_metrics_v2.json" in common
+    home = (ROOT / "app" / "Home.py").read_text(encoding="utf-8")
+    page = (ROOT / "app" / "pages" / "4_Model_performance.py").read_text(encoding="utf-8")
+    assert "evaluation()" in home
+    assert "evaluation()" in page
+    assert "_rules_card(report)" in page
+
+
 def test_performance_page_uses_the_holdout_banner() -> None:
     page = (ROOT / "app" / "pages" / "4_Model_performance.py").read_text(encoding="utf-8")
     catalog = json.loads((ROOT / "app" / "i18n" / "en.json").read_text(encoding="utf-8"))

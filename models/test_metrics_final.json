@@ -1,0 +1,188 @@
+{
+  "model_version": "xgb-v2-2026-12-14",
+  "evaluated_at": "2026-12-15T23:26:13+00:00",
+  "git_commit": "79934efd25d0460f61865c4ae3890b758714756e",
+  "evaluated_on": "test days 76-90",
+  "dataset": {
+    "rows": 490813,
+    "payers": 11980,
+    "merchants": 3599,
+    "fraud_count": 4483
+  },
+  "test_period": {
+    "rows": 84306,
+    "payers": 11411,
+    "merchants": 3584,
+    "fraud_count": 1093,
+    "legit_count": 83213
+  },
+  "thresholds_used": {
+    "review_threshold": 0.9555308222770691,
+    "block_threshold": 0.9756154417991638
+  },
+  "model_alone": {
+    "pr_auc": 0.9769217355720581,
+    "decisions": {
+      "approve": {
+        "payments": 83222,
+        "fraud": 45,
+        "legit": 83177
+      },
+      "review": {
+        "payments": 31,
+        "fraud": 26,
+        "legit": 5
+      },
+      "block": {
+        "payments": 1053,
+        "fraud": 1022,
+        "legit": 31
+      }
+    },
+    "block_precision": 0.9705603038936372,
+    "block_recall": 0.9350411710887465,
+    "review_block_precision": 0.966789667896679,
+    "review_block_recall": 0.958828911253431,
+    "legit_wrongly_flagged": 36,
+    "legit_wrongly_flagged_rate": 0.0004326247100813575,
+    "per_scenario_recall": [
+      {
+        "scenario": "burst",
+        "caught": 170,
+        "fraud": 187,
+        "label": "170/187",
+        "recall": 0.9090909090909091
+      },
+      {
+        "scenario": "account_takeover",
+        "caught": 115,
+        "fraud": 117,
+        "label": "115/117",
+        "recall": 0.9829059829059829
+      },
+      {
+        "scenario": "mule_merchant",
+        "caught": 436,
+        "fraud": 440,
+        "label": "436/440",
+        "recall": 0.990909090909091
+      },
+      {
+        "scenario": "tampered_qr",
+        "caught": 114,
+        "fraud": 116,
+        "label": "114/116",
+        "recall": 0.9827586206896551
+      },
+      {
+        "scenario": "night_high_amount",
+        "caught": 114,
+        "fraud": 116,
+        "label": "114/116",
+        "recall": 0.9827586206896551
+      },
+      {
+        "scenario": "social_engineering",
+        "caught": 99,
+        "fraud": 117,
+        "label": "99/117",
+        "recall": 0.8461538461538461
+      }
+    ]
+  },
+  "model_plus_rules": {
+    "pr_auc": 0.9769217355720581,
+    "decisions": {
+      "approve": {
+        "payments": 83211,
+        "fraud": 45,
+        "legit": 83166
+      },
+      "review": {
+        "payments": 42,
+        "fraud": 26,
+        "legit": 16
+      },
+      "block": {
+        "payments": 1053,
+        "fraud": 1022,
+        "legit": 31
+      }
+    },
+    "block_precision": 0.9705603038936372,
+    "block_recall": 0.9350411710887465,
+    "review_block_precision": 0.9570776255707762,
+    "review_block_recall": 0.958828911253431,
+    "legit_wrongly_flagged": 47,
+    "legit_wrongly_flagged_rate": 0.0005648155937173278,
+    "per_scenario_recall": [
+      {
+        "scenario": "burst",
+        "caught": 170,
+        "fraud": 187,
+        "label": "170/187",
+        "recall": 0.9090909090909091
+      },
+      {
+        "scenario": "account_takeover",
+        "caught": 115,
+        "fraud": 117,
+        "label": "115/117",
+        "recall": 0.9829059829059829
+      },
+      {
+        "scenario": "mule_merchant",
+        "caught": 436,
+        "fraud": 440,
+        "label": "436/440",
+        "recall": 0.990909090909091
+      },
+      {
+        "scenario": "tampered_qr",
+        "caught": 114,
+        "fraud": 116,
+        "label": "114/116",
+        "recall": 0.9827586206896551
+      },
+      {
+        "scenario": "night_high_amount",
+        "caught": 114,
+        "fraud": 116,
+        "label": "114/116",
+        "recall": 0.9827586206896551
+      },
+      {
+        "scenario": "social_engineering",
+        "caught": 99,
+        "fraud": 117,
+        "label": "99/117",
+        "recall": 0.8461538461538461
+      }
+    ]
+  },
+  "rules_review_where_model_approved": {
+    "unique_payments": 11,
+    "fraud": 0,
+    "legit": 11,
+    "per_rule": [
+      {
+        "rule": "BURST",
+        "payments": 0,
+        "fraud": 0,
+        "legit": 0
+      },
+      {
+        "rule": "ATO",
+        "payments": 0,
+        "fraud": 0,
+        "legit": 0
+      },
+      {
+        "rule": "YOUNG_MERCHANT_SPIKE",
+        "payments": 11,
+        "fraud": 0,
+        "legit": 11
+      }
+    ]
+  }
+}

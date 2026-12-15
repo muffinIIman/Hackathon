@@ -29,15 +29,24 @@ from app.common import (
 )
 from app.i18n import t
 from app.settings_store import current_settings
-from src.db import list_log_rows, record_disposition
+from app.watch_badge import badge_html
+from src.db import latest_watch_map, list_log_rows, record_disposition
 
 
 def _toast(disposition: str) -> str:
     return t(f"queue.toast.{disposition}")
 
 
-def _case(item: dict) -> None:
+def _case(item: dict, marks: dict) -> None:
     payment = item["payment"]
+    badge = badge_html(
+        marks,
+        [
+            ("payer", payment.get("payer_id")),
+            ("device", payment.get("device_id")),
+            ("merchant", payment.get("merchant_id")),
+        ],
+    )
     transaction_id = item["transaction_id"]
     when = format_when(payment["timestamp"])
     amount = money(float(payment.get("amount_dzd") or 0))
@@ -54,7 +63,7 @@ def _case(item: dict) -> None:
             f'<div class="q-meta">{escape(amount)} · {escape(str(payment.get("merchant_category") or "—"))} · {escape(when)}</div>'
             '<div class="tag-row">'
             f'<span class="origin-tag {tone}">{escape(origin)}</span>'
-            f"{demo}</div>",
+            f"{badge}{demo}</div>",
             unsafe_allow_html=True,
         )
         reason_bars(item["reasons"])
@@ -137,6 +146,7 @@ def render() -> None:
     if "show_demo_cases" not in st.session_state:
         st.session_state["show_demo_cases"] = bool(current_settings()["show_demo_cases"])
     show_demo = st.toggle(t("queue.show_demo"), key="show_demo_cases", persist_state="session")
+    marks = latest_watch_map()
     queue = visible_reviews(show_demo)
     if not queue:
         st.info(t("queue.empty"))
@@ -144,7 +154,7 @@ def render() -> None:
         columns = st.columns(3)
         for column, item in zip(columns, queue[start : start + 3]):
             with column:
-                _case(item)
+                _case(item, marks)
 
     job = st.session_state.get("queue_saving")
     if isinstance(job, dict):
@@ -174,11 +184,19 @@ def render() -> None:
                 with st.container(border=True):
                     simulated_tag()
                     score_text = f"{float(row['score']):.4f}"
+                    sim_badge = badge_html(
+                        marks,
+                        [
+                            ("payer", row.get("payer_id")),
+                            ("device", row.get("device_id")),
+                            ("merchant", row.get("merchant_id")),
+                        ],
+                    )
                     st.markdown(
                         f'<div class="q-payer">{escape(str(row["transaction_id"]))}</div>'
                         f'<div class="q-meta">{escape(t("choice.disposition." + str(row["disposition"])))} · '
                         f'{escape(t("queue.score_meta", score=score_text))} · '
-                        f'{escape(str(row["payer_id"]))}</div>',
+                        f'{escape(str(row["payer_id"]))} {sim_badge}</div>',
                         unsafe_allow_html=True,
                     )
                     if row["note"]:

@@ -46,6 +46,7 @@ NAV = (
     ("qr", "nav.qr", "nav_qr.svg", "pages/7_QR_payments.py"),
     ("pay", "nav.pay", "nav_pay.svg", "pages/10_Mobile_pay.py"),
     ("identity", "nav.identity", "nav_id.svg", "pages/11_Identity_check.py"),
+    ("watch", "nav.watch", "nav_watch.svg", "pages/12_Security_watch.py"),
     ("queue", "nav.queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
     ("log", "nav.log", "nav_log.svg", "pages/3_Decision_log.py"),
     ("performance", "nav.performance", "nav_performance.svg", "pages/4_Model_performance.py"),

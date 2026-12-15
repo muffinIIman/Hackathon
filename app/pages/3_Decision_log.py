@@ -28,7 +28,8 @@ from app.common import (
     shell,
 )
 from app.i18n import t
-from src.db import list_log_rows
+from app.watch_badge import badge_label
+from src.db import latest_watch_map, list_log_rows
 from src.explain import reason_text
 
 _RULES = ("BURST", "ATO", "YOUNG_MERCHANT_SPIKE", "HARD_BLOCK")
@@ -106,6 +107,7 @@ def _short_reason(reasons: list) -> tuple[str, str]:
 def render() -> None:
     shell("log", t("nav.log"), t("log.subtitle"))
     rows = list_log_rows()
+    marks = latest_watch_map()
     clocks = payment_clocks()
     built = []
     for row in rows:
@@ -118,6 +120,14 @@ def render() -> None:
                 "day_label": day_label,
                 "Time": when,
                 "Payer": row["payer_id"],
+                "Watch": badge_label(
+                    marks,
+                    [
+                        ("payer", row["payer_id"]),
+                        ("device", row.get("device_id")),
+                        ("merchant", row["merchant_id"]),
+                    ],
+                ),
                 "Amount": money(float(row["amount_dzd"])),
                 "Score": f"{float(row['score']):.4f}",
                 "Decision": row["decision"],
@@ -206,10 +216,11 @@ def render() -> None:
         st.session_state["log_filter_sig"] = signature
         limit = int(st.session_state.get("log_shown", 50))
         visible = view.iloc[:limit]
-        shown = visible.loc[:, ["Time", "Payer", "Amount", "Score", "DecisionLabel", "Reason", "Analyst"]]
+        shown = visible.loc[:, ["Time", "Payer", "Watch", "Amount", "Score", "DecisionLabel", "Reason", "Analyst"]]
         header_map = {
             "Time": t("col.time"),
             "Payer": t("col.payer"),
+            "Watch": t("watch.status"),
             "Amount": t("col.amount"),
             "Score": t("col.score"),
             "Decision": t("col.decision"),

@@ -23,6 +23,7 @@ import pandas as pd
 from src import config
 from src.db import get_metrics, init_db, log_decision, record_disposition
 from src.scoring import _day_index, score_payment
+from src.watch import ensure_watch_stage
 
 _SAMPLE_DAYS = (76, 77, 78, 79, 80)
 
@@ -96,6 +97,7 @@ def seed(path=None) -> dict:
         if logged % 1000 == 0:
             print(f"  logged {logged:,} / {len(sample):,}", flush=True)
 
+    ensure_watch_stage(db_path)
     metrics = get_metrics(db_path)
     print()
     print("get_metrics()")

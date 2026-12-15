@@ -22,6 +22,8 @@ from src import config
 
 _DECISIONS = ("approve", "review", "block")
 _DISPOSITIONS = ("confirmed_fraud", "legitimate", "escalated")
+_WATCH_TYPES = ("payer", "device", "merchant")
+_WATCH_ACTIONS = ("watch", "freeze_demo", "cleared")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -57,6 +59,33 @@ CREATE TABLE IF NOT EXISTS dispositions (
 
 CREATE INDEX IF NOT EXISTS idx_decisions_decision ON decisions(decision);
 CREATE INDEX IF NOT EXISTS idx_dispositions_decision_id ON dispositions(decision_id);
+
+CREATE TABLE IF NOT EXISTS watchlist (
+    id INTEGER PRIMARY KEY,
+    id_type TEXT NOT NULL CHECK (id_type IN ('payer', 'device', 'merchant')),
+    id_value TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('watch', 'freeze_demo', 'cleared')),
+    reason TEXT NOT NULL,
+    analyst TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS access_log (
+    id INTEGER PRIMARY KEY,
+    analyst TEXT NOT NULL,
+    id_type TEXT NOT NULL CHECK (id_type IN ('payer', 'device', 'merchant')),
+    id_value TEXT NOT NULL,
+    viewed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watch_stage (
+    device_id TEXT NOT NULL,
+    payer_id TEXT NOT NULL,
+    transaction_id TEXT NOT NULL PRIMARY KEY
+);
+
+CREATE INDEX IF NOT EXISTS idx_watchlist_id ON watchlist(id_type, id_value);
+CREATE INDEX IF NOT EXISTS idx_access_log_id ON access_log(id_type, id_value);
 """
 
 
@@ -392,6 +421,7 @@ def list_log_rows(path: Path | None = None) -> list[dict[str, Any]]:
                 d.transaction_id, d.scored_at, d.payer_id, d.merchant_id,
                 d.amount_dzd, d.decision, d.score, d.model_decision,
                 d.rules_fired_json, d.reasons_json,
+                json_extract(d.payment_json, '$.device_id') AS device_id,
                 p.disposition, p.analyst, p.note, p.is_simulated, p.decided_at
             FROM decisions AS d
             LEFT JOIN dispositions AS p
@@ -411,6 +441,146 @@ def list_log_rows(path: Path | None = None) -> list[dict[str, Any]]:
         item["reasons"] = _loads(item.pop("reasons_json"))
         out.append(item)
     return out
+
+
+def _require_watch_id(id_type: str, id_value: str) -> tuple[str, str]:
+    kind = str(id_type)
+    value = str(id_value).strip()
+    if kind not in _WATCH_TYPES:
+        raise ValueError(f"id_type must be one of {_WATCH_TYPES}.")
+    if value == "":
+        raise ValueError("id_value is empty.")
+    return kind, value
+
+
+def add_watch(
+    id_type: str,
+    id_value: str,
+    action: str,
+    reason: str,
+    analyst: str,
+    *,
+    at: str | None = None,
+    path: Path | None = None,
+) -> int:
+    """Append one watchlist action. The decision log is not changed."""
+    kind, value = _require_watch_id(id_type, id_value)
+    chosen = str(action)
+    if chosen not in _WATCH_ACTIONS:
+        raise ValueError(f"action must be one of {_WATCH_ACTIONS}.")
+    why = str(reason).strip()
+    who = str(analyst).strip()
+    if why == "" or who == "":
+        raise ValueError("analyst and reason are required.")
+    when = at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO watchlist (id_type, id_value, action, reason, analyst, at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (kind, value, chosen, why, who, when),
+        )
+        return int(cursor.lastrowid)
+
+
+def latest_watch_map(path: Path | None = None) -> dict[tuple[str, str], str]:
+    """Latest action per ID. Cleared IDs are omitted."""
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id_type, id_value, action FROM watchlist ORDER BY id ASC"
+        ).fetchall()
+    found: dict[tuple[str, str], str] = {}
+    for row in rows:
+        key = (str(row["id_type"]), str(row["id_value"]))
+        action = str(row["action"])
+        if action == "cleared":
+            found.pop(key, None)
+        else:
+            found[key] = action
+    return found
+
+
+def watch_status(id_type: str, id_value: str, path: Path | None = None) -> str | None:
+    """``watch``, ``freeze_demo``, or None when the ID is clear."""
+    kind, value = _require_watch_id(id_type, id_value)
+    return latest_watch_map(path).get((kind, value))
+
+
+def log_access(
+    analyst: str,
+    id_type: str,
+    id_value: str,
+    *,
+    viewed_at: str | None = None,
+    path: Path | None = None,
+) -> int:
+    """Record that a profile was opened."""
+    kind, value = _require_watch_id(id_type, id_value)
+    who = str(analyst).strip() or "analyst"
+    when = viewed_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO access_log (analyst, id_type, id_value, viewed_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (who, kind, value, when),
+        )
+        return int(cursor.lastrowid)
+
+
+def list_access(path: Path | None = None) -> list[dict[str, Any]]:
+    """Profile views, oldest first."""
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT analyst, id_type, id_value, viewed_at FROM access_log ORDER BY id ASC"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_watch(path: Path | None = None) -> list[dict[str, Any]]:
+    """Watchlist actions, oldest first."""
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id_type, id_value, action, reason, analyst, at
+            FROM watchlist ORDER BY id ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def stage_links(path: Path | None = None) -> list[dict[str, str]]:
+    """Stage device links. Empty when the table has none."""
+    db_path = init_db(path)
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT device_id, payer_id, transaction_id FROM watch_stage ORDER BY transaction_id"
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def insert_stage_links(rows: list[dict[str, str]], path: Path | None = None) -> int:
+    """Add stage links. Existing transaction ids are left as they are."""
+    db_path = init_db(path)
+    written = 0
+    with _connect(db_path) as conn:
+        for row in rows:
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO watch_stage (device_id, payer_id, transaction_id)
+                VALUES (?, ?, ?)
+                """,
+                (str(row["device_id"]), str(row["payer_id"]), str(row["transaction_id"])),
+            )
+            written += int(cursor.rowcount)
+    return written
 
 
 def table_schemas(path: Path | None = None) -> dict[str, list[dict[str, Any]]]:

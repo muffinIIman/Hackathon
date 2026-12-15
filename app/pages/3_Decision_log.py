@@ -195,7 +195,9 @@ def render() -> None:
         if view.empty:
             st.info("No rows match these filters.")
             return
-        st.caption(f"Showing {len(shown):,} of {len(view):,}")
+        note_col, more_col = st.columns([3.2, 1], vertical_alignment="center")
+        with note_col:
+            st.caption(f"Showing {len(shown):,} of {len(view):,}")
         pd.set_option("styler.render.max_elements", max(int(shown.size), 1))
         styled = (
             shown.style.map(_paint_decision, subset=["Decision"])
@@ -205,9 +207,10 @@ def render() -> None:
         )
         st.dataframe(styled, hide_index=True, height=560, width="stretch")
         if len(view) > len(shown):
-            if st.button("Show 50 more", width="content"):
-                st.session_state["log_shown"] = limit + 50
-                st.rerun()
+            with more_col:
+                if st.button("Show 50 more", width="stretch"):
+                    st.session_state["log_shown"] = limit + 50
+                    st.rerun()
 
 
 guard(render)

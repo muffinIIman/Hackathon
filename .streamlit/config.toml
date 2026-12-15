@@ -12,7 +12,7 @@ toolbarMode = "minimal"
 disableDataExport = true
 
 [ui]
-hideTopBar = true
+hideTopBar = false
 
 [theme]
 base = "dark"

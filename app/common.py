@@ -81,34 +81,94 @@ def inject_css() -> None:
         [data-testid="stHeader"] {
           font-family: system-ui, "Segoe UI", Roboto, Ubuntu, sans-serif;
         }
+        [data-testid="stDecoration"],
+        #MainMenu,
+        [data-testid="stMainMenu"],
+        [data-testid="stStatusWidget"],
+        [data-testid="stToolbarActions"] { display: none !important; }
         [data-testid="stHeader"],
-        [data-testid="stToolbar"],
-        [data-testid="stDecoration"] { display: none !important; height: 0 !important; }
-        #MainMenu { visibility: hidden; }
+        [data-testid="stToolbar"] {
+          background: transparent !important; height: 0 !important; min-height: 0 !important;
+          overflow: visible !important; pointer-events: none; border: none !important;
+        }
         [data-testid="stMain"] .block-container,
         [data-testid="stMainBlockContainer"] {
           padding-top: 1.5rem; padding-bottom: 3.4rem;
           padding-left: 1.25rem; padding-right: 1.25rem;
         }
+        [data-testid="stAppViewContainer"]:has([data-collapsed="true"]) [data-testid="stMainBlockContainer"] {
+          padding-left: 3.5rem;
+        }
         [data-testid="stMain"] [data-testid="stHorizontalBlock"] { gap: 16px; }
         [data-testid="stMain"] [data-testid="stVerticalBlock"] { gap: 16px; }
         [data-testid="stSidebar"] { border-right: 1px solid #243049; }
-        [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 6px; }
+        [data-testid="stLogoSpacer"] { display: none !important; }
+        [data-testid="stSidebarHeader"] {
+          position: absolute !important; top: 14px; right: 8px; z-index: 5;
+          width: auto !important; height: auto !important; min-height: 0 !important;
+          margin: 0 !important; padding: 0 !important;
+        }
+        [data-testid="stSidebarCollapseButton"],
+        [data-testid="stSidebarCollapseButton"] button,
+        [data-testid="stExpandSidebarButton"] { visibility: visible !important; }
+        [data-testid="stSidebarCollapseButton"] button,
+        [data-testid="stExpandSidebarButton"] {
+          width: 32px !important; height: 32px !important; min-height: 32px !important;
+          padding: 0 !important; display: inline-flex !important;
+          align-items: center; justify-content: center !important;
+          border-radius: 8px; background: transparent; color: transparent !important;
+        }
+        [data-testid="stSidebarCollapseButton"] [data-testid="stIconMaterial"],
+        [data-testid="stExpandSidebarButton"] [data-testid="stIconMaterial"] { display: none !important; }
+        [data-testid="stSidebarCollapseButton"] button::before,
+        [data-testid="stSidebarCollapseButton"] button::after,
+        [data-testid="stExpandSidebarButton"]::before,
+        [data-testid="stExpandSidebarButton"]::after {
+          content: ""; width: 7px; height: 7px; box-sizing: border-box; flex: 0 0 auto;
+          border-bottom: 2px solid #94A3B8; border-left: 2px solid #94A3B8; transform: rotate(45deg);
+        }
+        [data-testid="stSidebarCollapseButton"] button::after { margin-left: -3px; }
+        [data-testid="stExpandSidebarButton"]::before,
+        [data-testid="stExpandSidebarButton"]::after {
+          border-left: none; border-bottom: none; border-top: 2px solid #94A3B8; border-right: 2px solid #94A3B8;
+        }
+        [data-testid="stExpandSidebarButton"]::after { margin-left: -3px; }
+        [data-testid="stExpandSidebarButton"] {
+          pointer-events: auto; position: fixed !important; top: 12px; left: 10px; z-index: 100000;
+          background: #111A2E !important; border: 1px solid #243049 !important;
+        }
+        [data-testid="stSidebarCollapseButton"] button:hover { background: #111A2E !important; }
+        [data-testid="stSidebar"] [data-testid="stVerticalBlock"] { gap: 4px; }
+        [data-testid="stSidebar"] [data-testid="stElementToolbar"] { display: none !important; }
+        [data-testid="stSidebar"] [data-testid="stElementContainer"]:has([data-testid="stPageLink"]) {
+          margin: 0 !important; padding: 0 !important;
+        }
+        .side-head { display: flex; align-items: center; gap: 10px; padding: 8px 44px 0 12px; }
+        .side-gap { height: 10px; }
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(.side-head) {
+          margin: 0 !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stElementContainer"]:has(.side-head),
+        [data-testid="stSidebar"] [data-testid="stElementContainer"]:has(.side-head) [data-testid="stMarkdown"],
+        [data-testid="stSidebar"] [data-testid="stElementContainer"]:has(.side-head) [data-testid="stMarkdown"] > div {
+          height: auto !important; min-height: fit-content !important; flex: 0 0 auto !important;
+        }
+        .side-logo { width: 42px; height: 42px; flex: 0 0 42px; display: block; }
         .side-brand { font-size: 1.02rem; font-weight: 700; color: #E2E8F0; line-height: 1.15; }
         .side-sub { color: #64748B; font-size: 0.75rem; margin-top: 2px; }
         [data-testid="stSidebar"] [data-testid="stPageLink"] { width: 100%; }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] {
           display: flex !important; align-items: center; justify-content: flex-start;
           gap: 10px; box-sizing: border-box; width: 100%; min-height: 44px;
-          padding: 0 14px !important; margin: 0 0 4px;
+          padding: 0 12px !important; margin: 0 !important;
           border: 1px solid transparent; border-radius: 12px;
           background: transparent; color: #E2E8F0 !important;
           font-weight: 600; font-size: 0.92rem; line-height: 1.2; text-align: left;
           text-decoration: none !important;
         }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]::before {
-          content: ""; width: 20px; height: 20px; flex: 0 0 20px;
-          background-position: center; background-repeat: no-repeat; background-size: contain;
+          content: ""; width: 42px; height: 20px; flex: 0 0 42px;
+          background-position: center; background-repeat: no-repeat; background-size: 20px 20px;
         }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] > span { flex: 1 1 auto; text-align: left; }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] p { margin: 0; color: inherit !important; text-align: left; }
@@ -254,8 +314,24 @@ def inject_css() -> None:
           background: #14B8A6; border-radius: 8px;
         }
         [data-testid="stMain"] [data-testid="stRadio"] label:has(input:checked) p { color: #0B1220; font-weight: 700; }
+        [data-testid="stMain"] button[data-testid="stBaseButton-primary"],
+        [data-testid="stMain"] button[data-testid="stBaseButton-secondary"] {
+          min-height: 44px;
+        }
         [data-testid="stMain"] button[data-testid="stBaseButton-primary"] {
-          min-height: 44px; background: #14B8A6; color: #0B1220; font-weight: 700; border: none;
+          background: #14B8A6; color: #0B1220; font-weight: 700; border: none;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stHorizontalBlock"]:not(:has(.queue-card)) {
+          width: 100% !important; align-self: stretch !important;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stHorizontalBlock"]:not(:has(.queue-card)) > [data-testid="stColumn"] {
+          flex: 1 1 0% !important; width: 0 !important; min-width: 0 !important;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) button {
+          width: 100% !important; min-width: 0 !important;
+        }
+        [data-testid="stLayoutWrapper"]:has(.queue-card) button p {
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         [data-testid="stSidebar"] button { text-align: left; justify-content: flex-start; }
         [data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
@@ -286,6 +362,15 @@ def inject_css() -> None:
           border-color: #1E293B;
           color: #E2E8F0;
         }
+        @media (max-width: 1280px) {
+          [data-testid="stMain"] [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .queue-card) {
+            flex-wrap: wrap !important;
+          }
+          [data-testid="stMain"] [data-testid="stColumn"]:has(.queue-card) {
+            flex: 1 1 100% !important; width: 100% !important;
+            min-width: 100% !important; max-width: 100% !important;
+          }
+        }
         @media (max-width: 1100px) {
           .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         }
@@ -298,8 +383,11 @@ def inject_css() -> None:
           [data-testid="stMain"] [data-testid="column"] {
             width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
           }
-          [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stColumn"] {
-            width: auto !important; flex: 1 1 0 !important; min-width: 0 !important;
+          [data-testid="stMain"] [data-testid="stColumn"]:has(.queue-card) {
+            width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
+          }
+          [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stHorizontalBlock"]:not(:has(.queue-card)) > [data-testid="stColumn"] {
+            width: 0 !important; flex: 1 1 0% !important; min-width: 0 !important;
           }
         }
         </style>
@@ -391,8 +479,13 @@ def format_when(value, seconds: bool = False) -> str:
     return f"{stamp.day} {stamp.strftime('%b %Y')}, {clock}"
 
 
+_SVG_NS = "htt" + "p://www.w3.org/2000/svg"
+
+
 def _svg_uri(filename: str) -> str:
     raw = (ASSETS / filename).read_text(encoding="utf-8")
+    if "xmlns=" not in raw:
+        raw = raw.replace("<svg ", f'<svg xmlns="{_SVG_NS}" ', 1)
     encoded = "".join(
         char if char.isalnum() or char in "-_.~" else f"%{ord(char):02X}" for char in raw
     )
@@ -434,16 +527,15 @@ def _sidebar(page_id: str) -> None:
             "font-weight: 700; font-size: 0.75rem; }"
         )
     with st.sidebar:
-        st.markdown(f"<style>{''.join(rules)}</style>", unsafe_allow_html=True)
-        mark, name = st.columns([0.28, 0.72], vertical_alignment="center")
-        with mark:
-            st.image(str(icon_path("logo")), width=42)
-        with name:
-            st.markdown(
-                '<div class="side-brand">QR Fraud Console</div>'
-                '<div class="side-sub">Instant payments · DZD</div>',
-                unsafe_allow_html=True,
-            )
+        logo = _svg_uri("logo.svg")
+        st.markdown(
+            f"<style>{''.join(rules)}</style>"
+            f'<div class="side-head"><img class="side-logo" alt="" src="{logo}"/>'
+            '<div><div class="side-brand">QR Fraud Console</div>'
+            '<div class="side-sub">Instant payments · DZD</div></div></div>'
+            '<div class="side-gap"></div>',
+            unsafe_allow_html=True,
+        )
         for _key, label, _icon_file, script in NAV:
             st.page_link(script, label=label, width="stretch")
         st.markdown(

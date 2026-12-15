@@ -179,15 +179,17 @@ def render() -> None:
             persist_state="session",
         )
         running = bool(st.session_state.get("burst_running"))
-        launch_col, usual_col = st.columns(2)
+        has_results = "burst_new" in st.session_state or "burst_usual" in st.session_state
+        launch_col, usual_col, clear_col = st.columns([1.05, 1.7, 0.8])
         launch = launch_col.button(
             "Launch burst attack", type="primary", width="stretch", disabled=running
         )
         usual = usual_col.button(
             "Same burst from the usual device", width="stretch", disabled=running
         )
-        has_results = "burst_new" in st.session_state or "burst_usual" in st.session_state
-        clear = st.button("Clear results", width="content", disabled=running or not has_results)
+        clear = clear_col.button(
+            "Clear results", width="stretch", disabled=running or not has_results
+        )
 
     if low <= 0 or high < low:
         st.error("The amount range must start above 0 and end at or above the start.")

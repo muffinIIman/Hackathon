@@ -90,6 +90,12 @@ def _case(item: dict, marks: dict) -> None:
             disabled=busy,
         ):
             open_explanation(item)
+        if st.button(t("kyc.link"), key=f"kyc_{transaction_id}", width="stretch", disabled=busy):
+            st.session_state["kyc_for_review"] = {
+                "payer_id": str(payment.get("payer_id") or ""),
+                "transaction_id": str(transaction_id),
+            }
+            st.switch_page("pages/11_Identity_check.py")
         if not busy:
             if open_fraud:
                 st.session_state[f"open_{transaction_id}"] = "confirmed_fraud"

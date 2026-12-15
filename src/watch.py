@@ -495,10 +495,17 @@ def ensure_watch_stage(path: Path | None = None) -> dict[str, Any]:
     }
 
 
-def latest_kyc(path: Path | None = None) -> dict[str, str] | None:
-    """Latest identity-check verdict, if that table exists. It is not tied to an ID."""
-    db_path = init_db(path)
+def latest_kyc(payer_id: str, path: Path | None = None) -> dict[str, str] | None:
+    """Latest identity-check verdict stored for this payer. Other IDs are ignored."""
+    payer = str(payer_id or "").strip()
+    if payer == "":
+        return None
+    db_path = config.APP_DB if path is None else Path(path)
+    if not db_path.is_file():
+        return None
     import sqlite3
+
+    from src.kyc.store import ensure_kyc_table
 
     conn = sqlite3.connect(db_path)
     try:
@@ -507,8 +514,17 @@ def latest_kyc(path: Path | None = None) -> dict[str, str] | None:
         ).fetchone()
         if found is None:
             return None
+        ensure_kyc_table(conn)
+        conn.commit()
         row = conn.execute(
-            "SELECT verdict, checked_at FROM kyc_checks ORDER BY id DESC LIMIT 1"
+            """
+            SELECT verdict, checked_at
+            FROM kyc_checks
+            WHERE payer_id = ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (payer,),
         ).fetchone()
     finally:
         conn.close()
@@ -592,7 +608,7 @@ def profile_for(
         "devices": devices,
         "merchants": merchants,
         "other_payers": other_payers,
-        "kyc": latest_kyc(path) if path is not None else None,
+        "kyc": latest_kyc(value, path) if path is not None and id_type == "payer" else None,
         "watch_status": status,
         "staged": any(item["staged"] and item["share_device"] != item["device_id"] for item in payments),
     }

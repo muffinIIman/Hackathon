@@ -89,6 +89,18 @@ def render() -> None:
     if not agreed:
         st.info(t("kyc.consent.need"))
         return
+    pending = st.session_state.get("kyc_for_review")
+    if not isinstance(pending, dict):
+        pending = {}
+    payer_default = str(pending.get("payer_id") or "")
+    transaction_id = str(pending.get("transaction_id") or "").strip()
+    token = (payer_default, transaction_id)
+    if st.session_state.get("kyc_review_token") != token:
+        st.session_state["kyc_review_token"] = token
+        st.session_state["kyc_payer"] = payer_default
+    payer = st.text_input(t("kyc.payer"), key="kyc_payer")
+    if transaction_id:
+        st.caption(t("kyc.payment", transaction_id=ltr_run(transaction_id)))
     upload = st.file_uploader(t("kyc.upload"), type=["png", "jpg", "jpeg"], key="kyc_upload")
     pasted = st.text_area(t("kyc.paste"), key="kyc_lines", height=110)
     if not st.button(t("kyc.button"), type="primary", width="stretch"):
@@ -98,7 +110,11 @@ def render() -> None:
     else:
         typed = [line for line in str(pasted or "").splitlines() if line.strip()]
         result = parse_td1(typed) if typed else unreadable("lines")
-    record_check(result)
+    record_check(
+        result,
+        payer_id=str(payer or ""),
+        transaction_id=transaction_id,
+    )
     _show(result)
 
 

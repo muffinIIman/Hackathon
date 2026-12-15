@@ -68,7 +68,7 @@ def _act(id_type: str, id_value: str, action: str, analyst: str, reason: str) ->
 def _profile_block(frame: pd.DataFrame, id_type: str, id_value: str) -> None:
     profile = profile_for(frame, id_type, id_value, path=None)
     profile["watch_status"] = latest_watch_map().get((id_type, id_value))
-    profile["kyc"] = latest_kyc()
+    profile["kyc"] = latest_kyc(id_value) if id_type == "payer" else None
     st.markdown(
         f'<div class="card-title">{escape(t("watch.profile"))}</div>'
         f'<div class="q-payer">{escape(id_value)}</div>',

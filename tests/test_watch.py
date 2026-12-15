@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,13 +19,16 @@ from src.db import (
     watch_status,
 )
 from src.explain import reason_text
+from src.kyc.store import record_check
 from src.watch import (
     WEIGHTS,
     ensure_watch_stage,
     find_signals,
+    latest_kyc,
     mask_id,
     open_profile,
     payment_map,
+    profile_for,
 )
 from src.wilaya_data import haversine_km
 
@@ -300,6 +304,55 @@ def _payment(transaction_id: str, payer: str, device: str) -> dict:
         "tx_longitude": 3.0,
         "is_fraud": 0,
     }
+
+
+def test_a_payers_check_stays_off_every_other_profile(tmp_path: Path) -> None:
+    db = tmp_path / "app.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        """
+        CREATE TABLE kyc_checks (
+            id INTEGER PRIMARY KEY,
+            checked_at TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            checks_json TEXT NOT NULL,
+            expiry_date TEXT NOT NULL DEFAULT '',
+            document_hash TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO kyc_checks (checked_at, verdict, checks_json) VALUES ('2020-01-01', 'INVALID', '{}')"
+    )
+    conn.commit()
+    conn.close()
+    record_check(
+        {"verdict": "EXPIRED", "checks": {}, "document_number": "", "expiry_date": ""},
+        payer_id="PA",
+        transaction_id="TA",
+        path=db,
+        salt_path=tmp_path / "salt.key",
+    )
+    frame = _frame(
+        [
+            _row(payer_id="PA", transaction_id="TA", device_id="DA"),
+            _row(payer_id="PB", transaction_id="TB", device_id="DB"),
+        ]
+    )
+    assert latest_kyc("PA", db)["verdict"] == "EXPIRED"
+    assert latest_kyc("PB", db) is None
+    assert latest_kyc("", db) is None
+    assert profile_for(frame, "payer", "PA", path=db)["kyc"]["verdict"] == "EXPIRED"
+    assert profile_for(frame, "payer", "PB", path=db)["kyc"] is None
+    assert profile_for(frame, "device", "DA", path=db)["kyc"] is None
+    conn = sqlite3.connect(db)
+    try:
+        old = conn.execute(
+            "SELECT payer_id, transaction_id FROM kyc_checks WHERE verdict = 'INVALID'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert old == (None, None)
 
 
 def test_opening_a_profile_writes_access_log(tmp_path: Path) -> None:

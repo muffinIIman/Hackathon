@@ -59,6 +59,8 @@ def _show(message: dict) -> None:
 def render() -> None:
     settings = current_settings()
     shell("assistant", t("nav.assistant"), t("assistant.subtitle"))
+    if settings.get("language") == "ar":
+        st.info(t("assistant.ar_note"))
     history = st.session_state.setdefault("assistant_messages", [])
     if st.button(t("assistant.clear"), width="stretch"):
         st.session_state["assistant_messages"] = []

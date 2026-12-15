@@ -144,7 +144,11 @@ def rtl_css(language: str) -> str:
         [data-testid="stApp"]:has(.rtl-on) [data-testid="stNumberInput"] input,
         [data-testid="stApp"]:has(.rtl-on) [data-testid="stDateInput"] input,
         [data-testid="stApp"]:has(.rtl-on) [data-testid="stTimeInput"] input,
-        [data-testid="stApp"]:has(.rtl-on) [data-testid="stDataFrame"] {{
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stDataFrame"],
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stPlotlyChart"],
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stVegaLiteChart"],
+        [data-testid="stApp"]:has(.rtl-on) pre,
+        [data-testid="stApp"]:has(.rtl-on) code {{
           direction: ltr;
           unicode-bidi: isolate;
         }}

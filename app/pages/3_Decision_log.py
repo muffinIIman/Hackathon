@@ -16,7 +16,17 @@ from app.common import configure_page
 
 configure_page("nav.log")
 
-from app.common import format_day, format_when, guard, money, open_explanation, payment_clocks, section_title, shell
+from app.common import (
+    decision_label,
+    format_day,
+    format_when,
+    guard,
+    money,
+    open_explanation,
+    payment_clocks,
+    section_title,
+    shell,
+)
 from app.i18n import t
 from src.db import list_log_rows
 from src.explain import reason_text
@@ -45,7 +55,10 @@ def _analyst_label(row: dict) -> str:
 
 
 def _paint_decision(value: str) -> str:
-    return _DECISION_STYLE.get(value, "")
+    for code, style in _DECISION_STYLE.items():
+        if value == code or value == decision_label(code):
+            return style
+    return ""
 
 
 def _paint_score(_: object) -> str:
@@ -108,6 +121,7 @@ def render() -> None:
                 "Amount": money(float(row["amount_dzd"])),
                 "Score": f"{float(row['score']):.4f}",
                 "Decision": row["decision"],
+                "DecisionLabel": decision_label(str(row["decision"])),
                 "Reason": short,
                 "Analyst": _analyst_label(row),
                 "rules_fired": _rule_names(row["rules_fired"]),
@@ -192,20 +206,21 @@ def render() -> None:
         st.session_state["log_filter_sig"] = signature
         limit = int(st.session_state.get("log_shown", 50))
         visible = view.iloc[:limit]
-        shown = visible.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Reason", "Analyst"]]
+        shown = visible.loc[:, ["Time", "Payer", "Amount", "Score", "DecisionLabel", "Reason", "Analyst"]]
         header_map = {
             "Time": t("col.time"),
             "Payer": t("col.payer"),
             "Amount": t("col.amount"),
             "Score": t("col.score"),
             "Decision": t("col.decision"),
+            "DecisionLabel": t("col.decision"),
             "Reason": t("col.reason"),
             "Analyst": t("col.analyst"),
             "Scored at": t("col.scored_at"),
         }
         download = view.loc[
             :,
-            ["Time", "Payer", "Amount", "Score", "Decision", "reason_full", "Analyst", "Scored at"],
+            ["Time", "Payer", "Amount", "Score", "DecisionLabel", "reason_full", "Analyst", "Scored at"],
         ].rename(columns={"reason_full": header_map["Reason"], **header_map})
         with header.container():
             title_col, clear_col, download_col = st.columns([2.2, 1, 1], vertical_alignment="center")
@@ -249,7 +264,7 @@ def render() -> None:
             label_col, button_col = st.columns([4, 1], vertical_alignment="center")
             label_col.markdown(
                 f'<div class="q-meta">{escape(str(record["payer_id"]))} · '
-                f'{escape(str(record["decision"]))} · {float(record["score"]):.4f}</div>',
+                f'{escape(decision_label(str(record["decision"])))} · {float(record["score"]):.4f}</div>',
                 unsafe_allow_html=True,
             )
             if button_col.button(t("explain.button"), key=f"explain_log_{tx}", width="stretch"):

@@ -121,6 +121,27 @@ def test_every_english_key_exists_in_french() -> None:
     assert french["nav.queue"] == "File des analystes"
 
 
+def _placeholders(text: str) -> set[str]:
+    return set(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", text))
+
+
+def test_catalogs_share_keys_and_placeholders() -> None:
+    catalogs = {
+        name: json.loads((ROOT / "app/i18n" / f"{name}.json").read_text(encoding="utf-8"))
+        for name in ("en", "fr", "ar")
+    }
+    english = catalogs["en"]
+    assert set(catalogs["fr"]) == set(english)
+    assert set(catalogs["ar"]) == set(english)
+    assert "settings.ar_note" not in english
+    assert "coming in the next step" not in json.dumps(english)
+    for key, value in english.items():
+        for name in ("en", "fr", "ar"):
+            other = catalogs[name][key]
+            assert other != key
+            assert _placeholders(other) == _placeholders(value)
+
+
 def test_every_english_key_exists_in_arabic() -> None:
     english = json.loads((ROOT / "app/i18n/en.json").read_text(encoding="utf-8"))
     arabic = json.loads((ROOT / "app/i18n/ar.json").read_text(encoding="utf-8"))
@@ -149,6 +170,14 @@ def test_arabic_mode_sets_rtl() -> None:
     page = (ROOT / "app/pages/9_Settings.py").read_text(encoding="utf-8")
     assert "settings.ar_note" not in page
     assert "settings.font_missing" in page
+    assistant = (ROOT / "app/pages/8_Assistant.py").read_text(encoding="utf-8")
+    assert "assistant.ar_note" in assistant
+    fonts = ROOT / "app/assets/fonts"
+    note = (fonts / "README.md").read_text(encoding="utf-8")
+    assert "Open Font License" in note
+    assert "http://" not in note and "https://" not in note
+    for name in ("NotoNaskhArabic-Regular.ttf", "NotoNaskhArabic-Bold.ttf"):
+        assert (fonts / name).is_file()
 
 
 def test_reasons_render_in_three_languages() -> None:

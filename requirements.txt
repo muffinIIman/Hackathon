@@ -11,6 +11,7 @@ shap>=0.44,<1
 segno>=1.6,<2
 pillow>=10,<14
 opencv-python-headless>=4.10,<6
+pytesseract>=0.3,<1
 
 # Local embeddings. The client is pointed at 127.0.0.1 only.
 ollama>=0.6,<1

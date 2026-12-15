@@ -11,6 +11,8 @@ data/processed/single_feature_eval.json
 data/app.db
 # Local HMAC key for payment QR codes. Created on first run.
 data/qr_secret.key
+# Local salt for identity-check hashes. Created on first run.
+data/kyc_salt.key
 # Local console settings. Created when an analyst saves Settings.
 data/settings.json
 .~lock.*#

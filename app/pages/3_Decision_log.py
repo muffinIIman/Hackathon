@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +16,7 @@ from app.common import configure_page
 
 configure_page("Decision log")
 
-from app.common import format_when, guard, payment_clocks, section_title, shell
+from app.common import format_when, guard, open_explanation, payment_clocks, section_title, shell
 from src.db import list_log_rows
 from src.explain import reason_text
 
@@ -98,6 +99,7 @@ def render() -> None:
         short, full = _short_reason(row["reasons"])
         built.append(
             {
+                "tx": row["transaction_id"],
                 "day_key": day_key,
                 "day_label": day_label,
                 "Time": when,
@@ -211,6 +213,19 @@ def render() -> None:
                 if st.button("Show 50 more", width="stretch"):
                     st.session_state["log_shown"] = limit + 50
                     st.rerun()
+        by_id = {row["transaction_id"]: row for row in rows}
+        for tx in visible["tx"].tolist():
+            record = by_id.get(tx)
+            if record is None:
+                continue
+            label_col, button_col = st.columns([4, 1], vertical_alignment="center")
+            label_col.markdown(
+                f'<div class="q-meta">{escape(str(record["payer_id"]))} · '
+                f'{escape(str(record["decision"]))} · {float(record["score"]):.4f}</div>',
+                unsafe_allow_html=True,
+            )
+            if button_col.button("Explain this decision", key=f"explain_log_{tx}", width="stretch"):
+                open_explanation(record)
 
 
 guard(render)

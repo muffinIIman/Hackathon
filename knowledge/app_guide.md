@@ -1,6 +1,6 @@
 # App guide
 
-The console is a local Streamlit app. The sidebar order in `app/common.py` is Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, and About the data. The footer says the console runs offline. A pill marks the data as synthetic and shows the model version.
+The console is a local Streamlit app. The sidebar order in `app/common.py` is Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data, and Assistant. The footer says the console runs offline. A pill marks the data as synthetic and shows the model version.
 
 ## Overview
 
@@ -34,6 +34,10 @@ Fields: Payer, Payments (2 to 12, default 6), Gap in seconds (default 90), Amoun
 
 No buttons. The page renders tables from `models/comparison_v1_v2.md` and states that the history is synthetic.
 
+## Assistant
+
+The Assistant page answers from the local notes. Language is English or Français. Four suggested questions sit above the chat box, and Clear chat wipes that session. Each reply shows the source file names and a tag, LLM or Fallback. The button "Explain this decision" on an analyst-queue card and on each decision-log row opens this page and asks why that payment received its decision. The question is sent with that row's score, decision, reasons, and rules fired.
+
 ## Version française
 
-Les pages sont : Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data. Sur la file analyste, les boutons sont Fraud, Legitimate et Escalate, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR.
+Les pages sont : Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data, et Assistant. Sur la file analyste, les boutons sont Fraud, Legitimate, Escalate, et Explain this decision, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more, et Explain this decision sur chaque ligne. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR. Sur la file analyste, les boutons sont Fraud, Legitimate et Escalate, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR.

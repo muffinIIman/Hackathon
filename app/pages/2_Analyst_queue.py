@@ -20,6 +20,7 @@ from app.common import (
     guard,
     is_demo_case,
     money,
+    open_explanation,
     reason_bars,
     review_origin,
     shell,
@@ -74,6 +75,13 @@ def _case(item: dict) -> None:
             open_esc = st.button(
                 "Escalate", key=f"esc_{transaction_id}", width="stretch", disabled=busy
             )
+        if st.button(
+            "Explain this decision",
+            key=f"explain_q_{transaction_id}",
+            width="stretch",
+            disabled=busy,
+        ):
+            open_explanation(item)
         if not busy:
             if open_fraud:
                 st.session_state[f"open_{transaction_id}"] = "confirmed_fraud"

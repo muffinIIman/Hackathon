@@ -17,7 +17,7 @@
   {
     "title": "App guide",
     "source": "knowledge/app_guide.md",
-    "text": "App guide\n\nThe console is a local Streamlit app. The sidebar order in `app/common.py` is Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, and About the data. The footer says the console runs offline. A pill marks the data as synthetic and shows the model version."
+    "text": "App guide\n\nThe console is a local Streamlit app. The sidebar order in `app/common.py` is Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data, and Assistant. The footer says the console runs offline. A pill marks the data as synthetic and shows the model version."
   },
   {
     "title": "Overview",
@@ -60,9 +60,14 @@
     "text": "About the data\n\nNo buttons. The page renders tables from `models/comparison_v1_v2.md` and states that the history is synthetic."
   },
   {
+    "title": "Assistant",
+    "source": "knowledge/app_guide.md",
+    "text": "Assistant\n\nThe Assistant page answers from the local notes. Language is English or Français. Four suggested questions sit above the chat box, and Clear chat wipes that session. Each reply shows the source file names and a tag, LLM or Fallback. The button \"Explain this decision\" on an analyst-queue card and on each decision-log row opens this page and asks why that payment received its decision. The question is sent with that row's score, decision, reasons, and rules fired."
+  },
+  {
     "title": "Version française",
     "source": "knowledge/app_guide.md",
-    "text": "Version française\n\nLes pages sont : Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data. Sur la file analyste, les boutons sont Fraud, Legitimate et Escalate, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR."
+    "text": "Version française\n\nLes pages sont : Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data, et Assistant. Sur la file analyste, les boutons sont Fraud, Legitimate, Escalate, et Explain this decision, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more, et Explain this decision sur chaque ligne. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR. Sur la file analyste, les boutons sont Fraud, Legitimate et Escalate, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR."
   },
   {
     "title": "Is the payment history real customer data?",
@@ -122,7 +127,7 @@
   {
     "title": "Does payment data leave this laptop?",
     "source": "knowledge/privacy_offline.md",
-    "text": "Does payment data leave this laptop?\n\nPayment data does not leave this laptop. The sidebar card says \"Running offline\", \"All scoring local\", and \"0 network calls\". The footer says the console runs offline. Scoring reads the saved model, the saved thresholds, the saved rules, and the local CSV. The decision log is the SQLite file `data/app.db` on this machine. Dispositions typed by an analyst are written to that same file.\n\nThe dataset datasheet states that no real personal data is used. Payer and merchant ids are opaque synthetic strings. No API keys or credentials are stored in the generator. Metrics are illustrative and any public mention is supposed to carry a simulated label.\n\nThe QR HMAC key is created locally in `data/qr_secret.key` and is listed in `.gitignore`. It is not part of the payment history.\n\nRetrieval for the knowledge notes, when the local embedder is used, talks only to Ollama at `http://127.0.0.1:11434` with the model `nomic-embed-text`. If that process is not reachable, retrieval uses a keyword score computed in this process over `data/chunks.json`. No other host is used. The knowledge notes themselves are the Markdown files under `knowledge/`, copied from the project files, not from a remote store.\n\n`tests/test_offline.py` checks `app/`, `src/`, and `knowledge/` for URLs. A URL is allowed only when the host is localhost or 127.0.0.1. Any other host fails that test. Imports of requests, urllib, httpx, openai, and anthropic in `app/` and `src/` also fail it."
+    "text": "Does payment data leave this laptop?\n\nPayment data does not leave this laptop. The sidebar card says \"Running offline\", \"All scoring local\", and \"0 network calls\". The footer says the console runs offline. Scoring reads the saved model, the saved thresholds, the saved rules, and the local CSV. The decision log is the SQLite file `data/app.db` on this machine. Dispositions typed by an analyst are written to that same file.\n\nThe dataset datasheet states that no real personal data is used. Payer and merchant ids are opaque synthetic strings. No API keys or credentials are stored in the generator. Metrics are illustrative and any public mention is supposed to carry a simulated label.\n\nThe QR HMAC key is created locally in `data/qr_secret.key` and is listed in `.gitignore`. It is not part of the payment history.\n\nRetrieval for the knowledge notes, when the local embedder is used, talks only to Ollama at `http://127.0.0.1:11434` with the model `nomic-embed-text`. The assistant chat model on that same address is `qwen2.5:3b`. If that process is not reachable, retrieval uses a keyword score computed in this process over `data/chunks.json`, and the assistant shows the two closest notes instead of a generated answer. No other host is used. The knowledge notes themselves are the Markdown files under `knowledge/`, copied from the project files, not from a remote store.\n\n`tests/test_offline.py` checks `app/`, `src/`, and `knowledge/` for URLs. A URL is allowed only when the host is localhost or 127.0.0.1. Any other host fails that test. Imports of requests, urllib, httpx, openai, and anthropic in `app/` and `src/` also fail it."
   },
   {
     "title": "Version française",

@@ -166,6 +166,10 @@ FEATURE_COLUMNS: list[str] = [
 ]
 
 
+# Local assistant chat model. The client is pinned to 127.0.0.1 in src/rag/settings.py.
+RAG_CHAT_MODEL: str = "qwen2.5:3b"
+
+
 def ensure_dirs() -> None:
     """Create any missing output directories. Safe to call repeatedly."""
     for d in (DATA_DIR, RAW_DIR, PROCESSED_DIR, REFERENCE_DIR, MODELS_DIR, TESTS_DIR):

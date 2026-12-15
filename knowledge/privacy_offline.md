@@ -8,7 +8,7 @@ The dataset datasheet states that no real personal data is used. Payer and merch
 
 The QR HMAC key is created locally in `data/qr_secret.key` and is listed in `.gitignore`. It is not part of the payment history.
 
-Retrieval for the knowledge notes, when the local embedder is used, talks only to Ollama at `http://127.0.0.1:11434` with the model `nomic-embed-text`. If that process is not reachable, retrieval uses a keyword score computed in this process over `data/chunks.json`. No other host is used. The knowledge notes themselves are the Markdown files under `knowledge/`, copied from the project files, not from a remote store.
+Retrieval for the knowledge notes, when the local embedder is used, talks only to Ollama at `http://127.0.0.1:11434` with the model `nomic-embed-text`. The assistant chat model on that same address is `qwen2.5:3b`. If that process is not reachable, retrieval uses a keyword score computed in this process over `data/chunks.json`, and the assistant shows the two closest notes instead of a generated answer. No other host is used. The knowledge notes themselves are the Markdown files under `knowledge/`, copied from the project files, not from a remote store.
 
 `tests/test_offline.py` checks `app/`, `src/`, and `knowledge/` for URLs. A URL is allowed only when the host is localhost or 127.0.0.1. Any other host fails that test. Imports of requests, urllib, httpx, openai, and anthropic in `app/` and `src/` also fail it.
 

@@ -45,6 +45,7 @@ NAV = (
     ("performance", "Model performance", "nav_performance.svg", "pages/4_Model_performance.py"),
     ("burst", "Burst attack demo", "nav_burst.svg", "pages/5_Burst_attack_demo.py"),
     ("about", "About the data", "nav_about.svg", "pages/6_About_the_data.py"),
+    ("assistant", "Assistant", "nav_assistant.svg", "pages/8_Assistant.py"),
 )
 SCENARIO_LABELS = {
     "burst": "Burst",
@@ -543,6 +544,41 @@ def _sidebar(page_id: str) -> None:
             "All scoring local<br>0 network calls</div>",
             unsafe_allow_html=True,
         )
+
+
+EXPLAIN_QUESTION = "Why was this payment given this decision?"
+
+
+def decision_context(record: dict) -> dict:
+    """Score, decision, reasons, and rules for the assistant. No other files."""
+    payment = record.get("payment") if isinstance(record.get("payment"), dict) else {}
+    amount = record.get("amount_dzd", payment.get("amount_dzd", 0.0))
+    try:
+        amount_value = float(amount or 0.0)
+    except (TypeError, ValueError):
+        amount_value = 0.0
+    try:
+        score_value = float(record.get("score") or 0.0)
+    except (TypeError, ValueError):
+        score_value = 0.0
+    return {
+        "score": score_value,
+        "decision": str(record.get("decision") or ""),
+        "reasons": list(record.get("reasons") or []),
+        "rules_fired": list(record.get("rules_fired") or []),
+        "transaction_id": str(record.get("transaction_id") or payment.get("transaction_id") or ""),
+        "payer_id": str(record.get("payer_id") or payment.get("payer_id") or ""),
+        "amount_dzd": amount_value,
+    }
+
+
+def open_explanation(record: dict) -> None:
+    """Open the Assistant with this decision and the explain question."""
+    st.session_state["assistant_pending"] = {
+        "question": EXPLAIN_QUESTION,
+        "decision_context": decision_context(record),
+    }
+    st.switch_page("pages/8_Assistant.py")
 
 
 def shell(page_id: str, title: str, subtitle: str) -> dict:

@@ -39,6 +39,7 @@ DECISION_MEANING = {
 NAV = (
     ("overview", "Overview", "nav_overview.svg", "Home.py"),
     ("score", "Score a payment", "nav_score.svg", "pages/1_Score_a_payment.py"),
+    ("qr", "QR payments", "nav_qr.svg", "pages/7_QR_payments.py"),
     ("queue", "Analyst queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
     ("log", "Decision log", "nav_log.svg", "pages/3_Decision_log.py"),
     ("performance", "Model performance", "nav_performance.svg", "pages/4_Model_performance.py"),
@@ -272,6 +273,11 @@ def inject_css() -> None:
         [data-testid="stMain"] [data-testid="column"]:has(.slot-escalate) button {
           background: #1E293B; color: #CBD5E1; border: 1px solid #243049;
         }
+        .qr-reject { background: #3F1515; border: 1px solid #F87171; border-radius: 14px;
+                     padding: 16px 18px; color: #FECACA; }
+        .qr-reject-row { display: flex; align-items: center; gap: 14px; }
+        .qr-reject strong { display: block; color: #F87171; font-size: 1.35rem; margin-bottom: 4px; }
+        .qr-reject-note { color: #FECACA; margin-top: 6px; font-size: 0.88rem; }
         [data-testid="stTextInput"] input,
         [data-testid="stNumberInput"] input,
         [data-testid="stDateInput"] input,

@@ -68,7 +68,9 @@ def test_saved_v2_curve_matches_the_metrics_report() -> None:
 
 def test_performance_page_uses_the_holdout_banner() -> None:
     page = (ROOT / "app" / "pages" / "4_Model_performance.py").read_text(encoding="utf-8")
-    assert _BANNER in page
+    catalog = json.loads((ROOT / "app" / "i18n" / "en.json").read_text(encoding="utf-8"))
+    assert 't("perf.banner")' in page
+    assert catalog["perf.banner"] == _BANNER
     assert "test_curve" in page
     assert "get_metrics" in page
     assert "test_metrics_v1.json" in page

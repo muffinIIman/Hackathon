@@ -189,3 +189,16 @@ def score_burst(
             ignore_index=True,
         )
     return rows
+
+
+def escalation_text(row: dict) -> str:
+    """Visible burst alert. The stored English line stays for tests."""
+    from app.i18n import t
+
+    text = str(row.get("escalation") or "")
+    decision = str(row.get("decision") or "")
+    if "BURST rule fired" in text:
+        return t("burst.alert.rule", n=row.get("index"), decision=decision)
+    if "decision escalated" in text:
+        return t("burst.alert.escalated", n=row.get("index"), decision=decision)
+    return text

@@ -15,16 +15,12 @@ import streamlit as st
 
 from app.common import configure_page
 
-configure_page("Model performance")
+configure_page("nav.performance")
 
-from app.common import SCENARIO_LABELS, evaluation, guard, section_title, shell, test_curve
+from app.common import decision_label, evaluation, guard, scenario_name, section_title, shell, test_curve
+from app.i18n import t
 from src import config
 from src.db import get_metrics
-
-_BANNER = (
-    "Measured once on test days 76–90 (never used for training or tuning). Synthetic data."
-)
-
 
 def _pct(value: float | None, digits: int = 2) -> str:
     if value is None:
@@ -59,31 +55,31 @@ def _kpis(report: dict) -> str:
     fraud_total = int(report["test_period"]["fraud_count"])
     missed = int(decisions["approve"]["fraud"])
     cards = [
-        ("PR-AUC", f"{float(model['pr_auc']):.4f}", "#E2E8F0", "Test days 76–90"),
-        ("Block precision", _pct(model["block_precision"]), "#34D399", "Blocked payments that are fraud"),
+        (t("perf.kpi.prauc"), f"{float(model['pr_auc']):.4f}", "#E2E8F0", t("perf.kpi.prauc_sub")),
+        (t("perf.kpi.block"), _pct(model["block_precision"]), "#34D399", t("perf.kpi.block_sub")),
         (
-            "Review+block precision",
+            t("perf.kpi.rbp"),
             _pct(model["review_block_precision"]),
             "#5EEAD4",
-            "Flagged payments that are fraud",
+            t("perf.kpi.rbp_sub"),
         ),
         (
-            "Review+block recall",
+            t("perf.kpi.rbr"),
             _pct(model["review_block_recall"]),
             "#5EEAD4",
-            f"of {fraud_total:,} test frauds",
+            t("perf.kpi.rbr_sub", n=f"{fraud_total:,}"),
         ),
         (
-            "Legit wrongly flagged",
+            t("perf.kpi.legit"),
             f"{int(model['legit_wrongly_flagged']):,}",
             "#FBBF24",
-            f"{_pct(model['legit_wrongly_flagged_rate'])} of legitimate payments",
+            t("perf.kpi.legit_sub", pct=_pct(model["legit_wrongly_flagged_rate"])),
         ),
         (
-            "Fraud missed",
+            t("perf.kpi.missed"),
             f"{missed:,}",
             "#F87171",
-            f"{_pct(missed / fraud_total)} of test fraud approved",
+            t("perf.kpi.missed_sub", pct=_pct(missed / fraud_total)),
         ),
     ]
     parts = []
@@ -108,9 +104,14 @@ def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
             x=[float(row["recall"]) for row in points],
             y=[float(row["precision"]) for row in points],
             mode="lines",
-            name="Precision–recall",
+            name=t("perf.trace.pr"),
             line={"color": "#14B8A6", "width": 2.5},
-            hovertemplate="Recall %{x:.3f}<br>Precision %{y:.3f}<extra></extra>",
+            hovertemplate=(
+                t("perf.axis.recall")
+                + " %{x:.3f}<br>"
+                + t("perf.axis.precision")
+                + " %{y:.3f}<extra></extra>"
+            ),
         )
     )
     for point, color, symbol in (
@@ -119,13 +120,13 @@ def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
     ):
         if point["precision"] is None:
             continue
-        label = "Review" if point is review else "Block"
+        label = t("decision.review") if point is review else t("decision.block")
         figure.add_trace(
             go.Scatter(
                 x=[float(point["recall"])],
                 y=[float(point["precision"])],
                 mode="markers",
-                name=f"{label} {float(point['threshold']):.3f}",
+                name=t("perf.point", label=label, threshold=f"{float(point['threshold']):.3f}"),
                 marker={
                     "color": color,
                     "size": 16 if zoom else 14,
@@ -133,15 +134,19 @@ def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
                     "line": {"color": "#0B1220", "width": 1},
                 },
                 hovertemplate=(
-                    f"{label} threshold {float(point['threshold']):.4f}"
-                    "<br>Recall %{x:.3f}<br>Precision %{y:.3f}<extra></extra>"
+                    t("perf.point", label=label, threshold=f"{float(point['threshold']):.4f}")
+                    + "<br>"
+                    + t("perf.axis.recall")
+                    + " %{x:.3f}<br>"
+                    + t("perf.axis.precision")
+                    + " %{y:.3f}<extra></extra>"
                 ),
             )
         )
     if zoom:
         for point, color, name, ax, ay in (
-            (review, "#FBBF24", "Review", 36, 54),
-            (block, "#F87171", "Block", -48, -58),
+            (review, "#FBBF24", t("decision.review"), 36, 54),
+            (block, "#F87171", t("decision.block"), -48, -58),
         ):
             if point["precision"] is None:
                 continue
@@ -149,8 +154,8 @@ def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
                 x=float(point["recall"]),
                 y=float(point["precision"]),
                 text=(
-                    f"{name}<br>{100 * float(point['precision']):.1f}% precision"
-                    f"<br>{100 * float(point['recall']):.1f}% recall"
+                    f"{name}<br>{100 * float(point['precision']):.1f}% {t('perf.word.precision')}"
+                    f"<br>{100 * float(point['recall']):.1f}% {t('perf.word.recall')}"
                 ),
                 showarrow=True,
                 arrowhead=0,
@@ -189,8 +194,8 @@ def _pr_chart(curve: dict, *, zoom: bool = False) -> None:
         "title_font": {"color": "#94A3B8"},
         "range": span,
     }
-    figure.update_xaxes(title_text="Recall", **axis)
-    figure.update_yaxes(title_text="Precision", **axis)
+    figure.update_xaxes(title_text=t("perf.axis.recall"), **axis)
+    figure.update_yaxes(title_text=t("perf.axis.precision"), **axis)
     st.plotly_chart(figure, width="stretch", config={"displayModeBar": False})
 
 
@@ -200,7 +205,7 @@ def _decision_rows(model: dict) -> list[list[str]]:
         row = model["decisions"][name]
         rows.append(
             [
-                name.capitalize(),
+                decision_label(name),
                 f"{int(row['fraud']):,}",
                 f"{int(row['legit']):,}",
                 f"{int(row['payments']):,}",
@@ -230,14 +235,16 @@ def _tradeoff_rows(curve: dict) -> list[list[str]]:
 def _tradeoff_sentence(curve: dict) -> str:
     reached = [row for row in curve["tradeoff"] if row.get("reached")]
     if len(reached) < 2:
-        return "Each row is the highest score cutoff that still reaches that recall on the test days."
+        return t("perf.tradeoff_short")
     low, high = reached[0], reached[-1]
-    return (
-        f"At {100 * float(low['target_recall']):.0f}% recall the test set misses "
-        f"{int(low['missed_fraud']):,} frauds and flags {int(low['false_alarms']):,} "
-        f"legitimate payments; at {100 * float(high['target_recall']):.0f}% recall it misses "
-        f"{int(high['missed_fraud']):,} frauds and flags {int(high['false_alarms']):,} "
-        f"legitimate payments, so catching more fraud also raises false alarms."
+    return t(
+        "perf.tradeoff_long",
+        low_recall=f"{100 * float(low['target_recall']):.0f}",
+        low_miss=f"{int(low['missed_fraud']):,}",
+        low_flags=f"{int(low['false_alarms']):,}",
+        high_recall=f"{100 * float(high['target_recall']):.0f}",
+        high_miss=f"{int(high['missed_fraud']):,}",
+        high_flags=f"{int(high['false_alarms']):,}",
     )
 
 
@@ -246,7 +253,7 @@ def _scenario_bars(model: dict) -> str:
     weakest = min(rows, key=lambda row: float(row["recall"]))["scenario"]
     lines = []
     for row in rows:
-        name = SCENARIO_LABELS.get(row["scenario"], row["scenario"])
+        name = scenario_name(row["scenario"])
         width = max(0.0, min(100.0, 100.0 * float(row["recall"])))
         tone = "weak" if row["scenario"] == weakest else ""
         lines.append(
@@ -273,39 +280,39 @@ def _comparison_rows(v1: dict, v2: dict) -> list[list[str]]:
 
     return [
         [
-            "Test payments",
+            t("perf.row.payments"),
             f"{int(v1['test_period']['rows']):,}",
             f"{int(v2['test_period']['rows']):,}",
         ],
         [
-            "Test frauds",
+            t("perf.row.frauds"),
             f"{int(v1['test_period']['fraud_count']):,}",
             f"{int(v2['test_period']['fraud_count']):,}",
         ],
-        ["PR-AUC", f"{float(left['pr_auc']):.4f}", f"{float(right['pr_auc']):.4f}"],
-        ["Block precision", _pct(left["block_precision"]), _pct(right["block_precision"])],
+        [t("perf.kpi.prauc"), f"{float(left['pr_auc']):.4f}", f"{float(right['pr_auc']):.4f}"],
+        [t("perf.kpi.block"), _pct(left["block_precision"]), _pct(right["block_precision"])],
         [
-            "Review+block precision",
+            t("perf.kpi.rbp"),
             _pct(left["review_block_precision"]),
             _pct(right["review_block_precision"]),
         ],
         [
-            "Review+block recall",
+            t("perf.kpi.rbr"),
             _pct(left["review_block_recall"]),
             _pct(right["review_block_recall"]),
         ],
-        ["Legit wrongly flagged", legit(left), legit(right)],
-        ["Fraud missed", missed(left), missed(right)],
+        [t("perf.kpi.legit"), legit(left), legit(right)],
+        [t("perf.kpi.missed"), missed(left), missed(right)],
     ]
 
 
 def _log_card(metrics: dict) -> str:
     simulated = int(metrics["confirmed_fraud_disposition_simulated"])
     facts = [
-        ("Flagged (review + block)", f"{int(metrics['flagged_review_or_block']):,}", "#E2E8F0"),
-        ("Confirmed by known label", f"{int(metrics['flagged_confirmed_by_known_label']):,}", "#5EEAD4"),
-        ("Confirmed by analyst (human)", f"{int(metrics['confirmed_fraud_disposition_human']):,}", "#34D399"),
-        ("Confirmed, simulated", f"{simulated:,}", "#FBBF24"),
+        (t("perf.log.flagged"), f"{int(metrics['flagged_review_or_block']):,}", "#E2E8F0"),
+        (t("perf.log.label"), f"{int(metrics['flagged_confirmed_by_known_label']):,}", "#5EEAD4"),
+        (t("perf.log.human"), f"{int(metrics['confirmed_fraud_disposition_human']):,}", "#34D399"),
+        (t("perf.log.sim"), f"{simulated:,}", "#FBBF24"),
     ]
     cells = []
     for label, value, color in facts:
@@ -317,10 +324,7 @@ def _log_card(metrics: dict) -> str:
         )
     return (
         f'<div class="profile-grid">{"".join(cells)}</div>'
-        '<div class="prose">These four counts stay separate. Flagged payments are candidates. '
-        "Confirmed fraud comes from a known test label, a human analyst, or a simulated disposition. "
-        f"The log holds {int(metrics['n_decisions']):,} scored payments. "
-        "A simulated disposition is labelled simulated.</div>"
+        f'<div class="prose">{escape(t("perf.log.note", n=f"{int(metrics['n_decisions']):,}"))}</div>'
     )
 
 
@@ -330,9 +334,9 @@ def _rules_card(report: dict) -> str:
     legit = int(rules["legit"])
     facts = (
         '<div class="profile-grid">'
-        '<div class="fact"><span>Frauds caught only by rules</span>'
+        f'<div class="fact"><span>{escape(t("perf.rules.fraud"))}</span>'
         f"<strong>{fraud:,}</strong></div>"
-        '<div class="fact"><span>Legitimate payments added only by rules</span>'
+        f'<div class="fact"><span>{escape(t("perf.rules.legit"))}</span>'
         f'<strong style="color:#FBBF24">{legit:,}</strong></div>'
         "</div>"
     )
@@ -342,11 +346,20 @@ def _rules_card(report: dict) -> str:
     ]
     return (
         facts
-        + '<div class="prose" style="margin-bottom:12px">The model had approved these payments. '
-        f"Review rules then sent {int(rules['unique_payments']):,} of them to review: "
-        f"{fraud:,} fraud and {legit:,} legitimate. A payment can fire more than one rule. "
-        "The two totals count each payment once.</div>"
-        + _table(["Rule", "Payments", "Fraud", "Legit"], per_rule)
+        + '<div class="prose" style="margin-bottom:12px">'
+        + escape(
+            t(
+                "perf.rules.note",
+                n=f"{int(rules['unique_payments']):,}",
+                fraud=f"{fraud:,}",
+                legit=f"{legit:,}",
+            )
+        )
+        + "</div>"
+        + _table(
+            [t("perf.col.rule"), t("perf.col.payments"), t("perf.col.fraud"), t("perf.col.legit")],
+            per_rule,
+        )
     )
 
 
@@ -355,64 +368,77 @@ def render() -> None:
     rows = int(report["test_period"]["rows"])
     shell(
         "performance",
-        "Model performance",
-        f"Test period · days 76–90 · {rows:,} payments scored",
+        t("nav.performance"),
+        t("perf.subtitle", rows=f"{rows:,}"),
     )
-    st.markdown(f'<div class="notice">{escape(_BANNER)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="notice">{escape(t("perf.banner"))}</div>', unsafe_allow_html=True)
     curve_path = config.MODELS_DIR / "test_curve_v2.json"
     if not curve_path.is_file():
-        st.error("The saved test curve is not available yet.")
+        st.error(t("perf.curve_missing"))
         return
     curve = test_curve()
     v1 = json.loads((config.MODELS_DIR / "test_metrics_v1.json").read_text(encoding="utf-8"))
     model = report["model_alone"]
 
     st.markdown(_kpis(report), unsafe_allow_html=True)
-    st.caption("Model alone on the held-out test days. Rules are counted in their own card.")
+    st.caption(t("perf.caption"))
 
     chart_col, table_col = st.columns([1.45, 1])
     with chart_col:
         with st.container(border=True):
-            section_title("Precision–recall curve")
+            section_title(t("perf.pr"))
             _pr_chart(curve)
             st.markdown(
-                '<div class="card-title" style="margin-top:8px">Zoomed view</div>'
-                '<div class="prose" style="margin-bottom:8px">'
-                "Recall and precision from 0.80 to 1.00, so the review and block points separate."
-                "</div>",
+                f'<div class="card-title" style="margin-top:8px">{escape(t("perf.zoom"))}</div>'
+                f'<div class="prose" style="margin-bottom:8px">{escape(t("perf.zoom_note"))}</div>',
                 unsafe_allow_html=True,
             )
             _pr_chart(curve, zoom=True)
             review = curve["operating_points"]["review"]
             block = curve["operating_points"]["block"]
+            operating = t(
+                "perf.operating",
+                review=f"{float(review['threshold']):.3f}",
+                review_precision=_pct(review["precision"]),
+                review_recall=_pct(review["recall"]),
+                block=f"{float(block['threshold']):.3f}",
+                block_precision=_pct(block["precision"]),
+                block_recall=_pct(block["recall"]),
+            )
             st.markdown(
-                '<div class="prose">'
-                f"Review threshold {float(review['threshold']):.3f}, "
-                f"precision {_pct(review['precision'])}, recall {_pct(review['recall'])}. "
-                f"Block threshold {float(block['threshold']):.3f}, "
-                f"precision {_pct(block['precision'])}, recall {_pct(block['recall'])}."
-                "</div>",
+                f'<div class="prose">{escape(operating)}</div>',
                 unsafe_allow_html=True,
             )
     with table_col:
         with st.container(border=True):
-            section_title("Decisions")
+            section_title(t("perf.decisions"))
             st.markdown(
-                '<div class="prose" style="margin-bottom:12px">Model alone, before rules.</div>'
-                + _table(["Decision", "Fraud", "Legit", "Payments"], _decision_rows(model)),
+                f'<div class="prose" style="margin-bottom:12px">{escape(t("perf.decisions_note"))}</div>'
+                + _table(
+                    [
+                        t("perf.col.decision"),
+                        t("perf.col.fraud"),
+                        t("perf.col.legit"),
+                        t("perf.col.payments"),
+                    ],
+                    _decision_rows(model),
+                ),
                 unsafe_allow_html=True,
             )
 
     trade_col, log_col = st.columns(2)
     with trade_col:
         with st.container(border=True):
-            section_title("Missed fraud and false alarms")
+            section_title(t("perf.tradeoff"))
             st.markdown(
-                '<div class="prose" style="margin-bottom:12px">'
-                "Each row is the highest score cutoff that still reaches that recall."
-                "</div>"
+                f'<div class="prose" style="margin-bottom:12px">{escape(t("perf.tradeoff_note"))}</div>'
                 + _table(
-                    ["Recall", "Flagged", "False alarms", "Missed fraud"],
+                    [
+                        t("perf.col.recall"),
+                        t("perf.col.flagged"),
+                        t("perf.col.alarms"),
+                        t("perf.col.missed"),
+                    ],
                     _tradeoff_rows(curve),
                 )
                 + f'<div class="prose" style="margin-top:12px">{escape(_tradeoff_sentence(curve))}</div>',
@@ -420,28 +446,33 @@ def render() -> None:
             )
     with log_col:
         with st.container(border=True):
-            section_title("Flagged vs confirmed")
+            section_title(t("perf.flagged"))
             st.markdown(_log_card(get_metrics()), unsafe_allow_html=True)
 
     with st.container(border=True):
-        section_title("Fraud caught by scenario")
+        section_title(t("perf.scenario"))
         st.markdown(_scenario_bars(model), unsafe_allow_html=True)
 
     compare_col, rules_col = st.columns([1.25, 1])
     with compare_col:
         with st.container(border=True):
-            section_title("v1 and v2")
+            section_title(t("perf.compare"))
             st.markdown(
                 '<div class="prose" style="margin-bottom:12px">'
-                f"Model alone. {escape(v1['model_version'])} and {escape(report['model_version'])}. "
-                "The two test periods are different sizes. Synthetic data."
-                "</div>"
+                + escape(
+                    t(
+                        "perf.compare_note",
+                        v1=str(v1["model_version"]),
+                        v2=str(report["model_version"]),
+                    )
+                )
+                + "</div>"
                 + _table(["", "v1", "v2"], _comparison_rows(v1, report)),
                 unsafe_allow_html=True,
             )
     with rules_col:
         with st.container(border=True):
-            section_title("Rules contribution")
+            section_title(t("perf.rules"))
             st.markdown(_rules_card(report), unsafe_allow_html=True)
 
 

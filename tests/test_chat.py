@@ -175,13 +175,18 @@ def test_chat_stream_stays_on_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_explain_buttons_and_assistant_page_are_wired() -> None:
+    import json
+
     queue = (ROOT / "app/pages/2_Analyst_queue.py").read_text(encoding="utf-8")
     log = (ROOT / "app/pages/3_Decision_log.py").read_text(encoding="utf-8")
     nav = (ROOT / "app/common.py").read_text(encoding="utf-8")
     page = (ROOT / "app/pages/8_Assistant.py").read_text(encoding="utf-8")
-    assert "Explain this decision" in queue
-    assert "Explain this decision" in log
-    assert '"assistant", "Assistant"' in nav
+    catalog = json.loads((ROOT / "app/i18n/en.json").read_text(encoding="utf-8"))
+    assert 't("explain.button")' in queue
+    assert 't("explain.button")' in log
+    assert '"assistant", "nav.assistant"' in nav
     assert "st.chat_input" in page
-    assert "Clear chat" in page
-    assert "Français" in page
+    assert 't("assistant.clear")' in page
+    assert catalog["explain.button"] == "Explain this decision"
+    assert catalog["assistant.clear"] == "Clear chat"
+    assert catalog["settings.lang.fr"] == "Français"

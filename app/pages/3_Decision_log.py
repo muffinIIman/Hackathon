@@ -14,9 +14,10 @@ import streamlit as st
 
 from app.common import configure_page
 
-configure_page("Decision log")
+configure_page("nav.log")
 
-from app.common import format_when, guard, open_explanation, payment_clocks, section_title, shell
+from app.common import format_day, format_when, guard, money, open_explanation, payment_clocks, section_title, shell
+from app.i18n import t
 from src.db import list_log_rows
 from src.explain import reason_text
 
@@ -39,7 +40,7 @@ def _analyst_label(row: dict) -> str:
     if analyst:
         return analyst
     if row["decision"] == "review" and not row["disposition"]:
-        return "Pending"
+        return t("log.pending")
     return "—"
 
 
@@ -52,7 +53,7 @@ def _paint_score(_: object) -> str:
 
 
 def _paint_analyst(value: str) -> str:
-    if value in {"Pending", "—"}:
+    if value in {t("log.pending"), "—"}:
         return _MUTED
     return ""
 
@@ -66,7 +67,7 @@ def _clock(stamp: str) -> tuple[str, str, str]:
     if pd.isna(parsed):
         return "—", "—", ""
     day_key = parsed.strftime("%Y-%m-%d")
-    day_label = f"{parsed.day} {parsed.strftime('%b %Y')}"
+    day_label = format_day(parsed)
     return format_when(parsed), day_label, day_key
 
 
@@ -90,7 +91,7 @@ def _short_reason(reasons: list) -> tuple[str, str]:
 
 
 def render() -> None:
-    shell("log", "Decision log", "Every scored payment in the local log")
+    shell("log", t("nav.log"), t("log.subtitle"))
     rows = list_log_rows()
     clocks = payment_clocks()
     built = []
@@ -104,7 +105,7 @@ def render() -> None:
                 "day_label": day_label,
                 "Time": when,
                 "Payer": row["payer_id"],
-                "Amount": f"{float(row['amount_dzd']):,.2f} DZD",
+                "Amount": money(float(row["amount_dzd"])),
                 "Score": f"{float(row['score']):.4f}",
                 "Decision": row["decision"],
                 "Reason": short,
@@ -112,7 +113,7 @@ def render() -> None:
                 "rules_fired": _rule_names(row["rules_fired"]),
                 "disposition": row["disposition"] or "",
                 "Scored at": str(row["scored_at"]).replace("T", " "),
-                "Reason full": full,
+                "reason_full": full,
             }
         )
     frame = pd.DataFrame(built)
@@ -120,8 +121,8 @@ def render() -> None:
         header = st.empty()
         if frame.empty:
             with header.container():
-                section_title("Decision log")
-            st.info("The decision log is empty.")
+                section_title(t("nav.log"))
+            st.info(t("log.empty"))
             return
 
         day_order = (
@@ -136,21 +137,37 @@ def render() -> None:
 
         filters = st.columns(5)
         decision = filters[0].selectbox(
-            "Decision",
+            t("log.decision"),
             ["All", "approve", "review", "block"],
+            format_func=lambda value: t("choice.all") if value == "All" else t(f"decision.{value}"),
             key="log_decision",
             persist_state="session",
         )
         date_choice = filters[1].selectbox(
-            "Date", date_options, key="log_date", persist_state="session"
+            t("log.date"),
+            date_options,
+            format_func=lambda value: t("choice.all") if value == "All" else value,
+            key="log_date",
+            persist_state="session",
         )
-        payer = filters[2].text_input("Payer", key="log_payer", persist_state="session")
+        payer = filters[2].text_input(t("log.payer"), key="log_payer", persist_state="session")
         rule = filters[3].selectbox(
-            "Rule fired", ["All", *_RULES], key="log_rule", persist_state="session"
+            t("log.rule"),
+            ["All", *_RULES],
+            format_func=lambda value: t("choice.all") if value == "All" else value,
+            key="log_rule",
+            persist_state="session",
         )
         disposition = filters[4].selectbox(
-            "Disposition",
+            t("log.disposition"),
             ["All", "none", "confirmed_fraud", "legitimate", "escalated"],
+            format_func=lambda value: (
+                t("choice.all")
+                if value == "All"
+                else t("choice.none")
+                if value == "none"
+                else t(f"choice.disposition.{value}")
+            ),
             key="log_disposition",
             persist_state="session",
         )
@@ -176,41 +193,52 @@ def render() -> None:
         limit = int(st.session_state.get("log_shown", 50))
         visible = view.iloc[:limit]
         shown = visible.loc[:, ["Time", "Payer", "Amount", "Score", "Decision", "Reason", "Analyst"]]
+        header_map = {
+            "Time": t("col.time"),
+            "Payer": t("col.payer"),
+            "Amount": t("col.amount"),
+            "Score": t("col.score"),
+            "Decision": t("col.decision"),
+            "Reason": t("col.reason"),
+            "Analyst": t("col.analyst"),
+            "Scored at": t("col.scored_at"),
+        }
         download = view.loc[
             :,
-            ["Time", "Payer", "Amount", "Score", "Decision", "Reason full", "Analyst", "Scored at"],
-        ].rename(columns={"Reason full": "Reason"})
+            ["Time", "Payer", "Amount", "Score", "Decision", "reason_full", "Analyst", "Scored at"],
+        ].rename(columns={"reason_full": header_map["Reason"], **header_map})
         with header.container():
             title_col, clear_col, download_col = st.columns([2.2, 1, 1], vertical_alignment="center")
             with title_col:
-                section_title(f"Decision log · {len(view):,}")
+                section_title(t("log.title_count", n=f"{len(view):,}"))
             with clear_col:
-                st.button("Clear filters", width="stretch", on_click=_clear_filters)
+                st.button(t("log.clear"), width="stretch", on_click=_clear_filters)
             with download_col:
                 st.download_button(
-                    "Download CSV",
+                    t("log.download"),
                     data=download.to_csv(index=False).encode("utf-8"),
                     file_name="decisions.csv",
                     mime="text/csv",
                     width="stretch",
                 )
         if view.empty:
-            st.info("No rows match these filters.")
+            st.info(t("log.no_match"))
             return
         note_col, more_col = st.columns([3.2, 1], vertical_alignment="center")
         with note_col:
-            st.caption(f"Showing {len(shown):,} of {len(view):,}")
+            st.caption(t("log.showing", shown=f"{len(shown):,}", total=f"{len(view):,}"))
         pd.set_option("styler.render.max_elements", max(int(shown.size), 1))
+        labeled = shown.rename(columns=header_map)
         styled = (
-            shown.style.map(_paint_decision, subset=["Decision"])
-            .map(_paint_score, subset=["Score"])
-            .map(_paint_amount, subset=["Amount"])
-            .map(_paint_analyst, subset=["Analyst"])
+            labeled.style.map(_paint_decision, subset=[header_map["Decision"]])
+            .map(_paint_score, subset=[header_map["Score"]])
+            .map(_paint_amount, subset=[header_map["Amount"]])
+            .map(_paint_analyst, subset=[header_map["Analyst"]])
         )
         st.dataframe(styled, hide_index=True, height=560, width="stretch")
         if len(view) > len(shown):
             with more_col:
-                if st.button("Show 50 more", width="stretch"):
+                if st.button(t("log.more"), width="stretch"):
                     st.session_state["log_shown"] = limit + 50
                     st.rerun()
         by_id = {row["transaction_id"]: row for row in rows}
@@ -224,7 +252,7 @@ def render() -> None:
                 f'{escape(str(record["decision"]))} · {float(record["score"]):.4f}</div>',
                 unsafe_allow_html=True,
             )
-            if button_col.button("Explain this decision", key=f"explain_log_{tx}", width="stretch"):
+            if button_col.button(t("explain.button"), key=f"explain_log_{tx}", width="stretch"):
                 open_explanation(record)
 
 

@@ -133,6 +133,7 @@ def build_messages(
     history: list[dict] | None = None,
     decision_context: dict | None = None,
     language: str = "en",
+    answer_length: str = "short",
 ) -> list[dict[str, str]]:
     """System prompt, retrieved notes, optional decision, then the last 4 turns."""
     blocks = []
@@ -143,7 +144,10 @@ def build_messages(
         blocks.append(f"[{name}]\n{title}\n{text}".strip())
     context = "\n\n".join(blocks) if blocks else "(no notes)"
     language_name = "French" if language == "fr" else "English"
-    system_parts = [_SYSTEM, "", "Context:", context]
+    system = _SYSTEM
+    if answer_length == "detailed":
+        system = _SYSTEM.replace("Be short (max ~120 words).", "Answer in detail (max ~300 words).")
+    system_parts = [system, "", "Context:", context]
     if decision_context:
         system_parts.extend(["", _decision_block(decision_context)])
     system_parts.extend(["", f"Answer in {language_name}."])
@@ -165,12 +169,12 @@ def fallback_answer(chunks: list[dict]) -> dict[str, Any]:
     return {"answer": answer, "sources": top, "mode": "fallback"}
 
 
-def _stream_tokens(messages: list[dict[str, str]]) -> Iterator[str]:
+def _stream_tokens(messages: list[dict[str, str]], model: str | None = None) -> Iterator[str]:
     import ollama
 
     client = ollama.Client(host=local_host(OLLAMA_HOST))
     for chunk in client.chat(
-        model=config.RAG_CHAT_MODEL,
+        model=model or config.RAG_CHAT_MODEL,
         messages=messages,
         stream=True,
         options={"temperature": 0.2},
@@ -192,11 +196,15 @@ class AnswerStream:
         history: list[dict] | None = None,
         decision_context: dict | None = None,
         language: str = "en",
+        model: str | None = None,
+        answer_length: str = "short",
     ) -> None:
         self.question = question
         self.history = history
         self.decision_context = decision_context
         self.language = language if language == "fr" else "en"
+        self.model = model or None
+        self.answer_length = "detailed" if answer_length == "detailed" else "short"
         self.answer = ""
         self.sources: list[dict] = []
         self.mode = "llm"
@@ -219,10 +227,12 @@ class AnswerStream:
             self.history,
             self.decision_context,
             self.language,
+            self.answer_length,
         )
         parts: list[str] = []
         try:
-            for token in _stream_tokens(messages):
+            tokens = _stream_tokens(messages, self.model) if self.model else _stream_tokens(messages)
+            for token in tokens:
                 parts.append(token)
                 yield token
         except Exception:
@@ -247,9 +257,18 @@ def answer(
     history: list[dict] | None = None,
     decision_context: dict | None = None,
     language: str = "en",
+    model: str | None = None,
+    answer_length: str = "short",
 ) -> dict[str, Any]:
     """Retrieve notes and answer. ``mode`` is ``llm``, ``fallback``, or ``declined``."""
-    stream = AnswerStream(question, history, decision_context, language)
+    stream = AnswerStream(
+        question,
+        history,
+        decision_context,
+        language,
+        model=model,
+        answer_length=answer_length,
+    )
     text = "".join(stream)
     return {
         "answer": stream.answer or text,

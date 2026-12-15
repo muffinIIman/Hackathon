@@ -13,17 +13,14 @@ import streamlit as st
 
 from app.common import configure_page
 
-configure_page("Assistant")
+configure_page("nav.assistant")
 
 from app.common import guard, shell
+from app.i18n import t
+from app.settings_store import current_settings
 from src.rag.chat import AnswerStream
 
-_SUGGESTIONS = (
-    "What does review mean?",
-    "How is a tampered QR detected?",
-    "What does the BURST rule do?",
-    "Does data leave this laptop?",
-)
+_SUGGESTIONS = ("assistant.q1", "assistant.q2", "assistant.q3", "assistant.q4")
 
 
 def _chip_names(sources: list) -> list[str]:
@@ -43,9 +40,9 @@ def _meta(sources: list, mode: str) -> None:
         f'<span class="pill mono">{escape(name)}</span>' for name in _chip_names(sources)
     )
     if mode == "llm":
-        tag = '<span class="pill">LLM</span>'
+        tag = f'<span class="pill">{escape(t("assistant.mode.llm"))}</span>'
     elif mode == "fallback":
-        tag = '<span class="pill synth">Fallback</span>'
+        tag = f'<span class="pill synth">{escape(t("assistant.mode.fallback"))}</span>'
     else:
         tag = ""
     if chips or tag:
@@ -60,26 +57,23 @@ def _show(message: dict) -> None:
 
 
 def render() -> None:
-    shell("assistant", "Assistant", "Answers from the notes on this laptop")
+    settings = current_settings()
+    shell("assistant", t("nav.assistant"), t("assistant.subtitle"))
     history = st.session_state.setdefault("assistant_messages", [])
-    controls = st.columns([3, 1], vertical_alignment="center")
-    with controls[0]:
-        language_label = st.radio(
-            "Language",
-            ["English", "Français"],
-            horizontal=True,
-            key="assistant_language",
-            persist_state="session",
-        )
-    with controls[1]:
-        if st.button("Clear chat", width="stretch"):
-            st.session_state["assistant_messages"] = []
-            st.session_state.pop("assistant_pending", None)
-            st.rerun()
-    language = "fr" if language_label == "Français" else "en"
+    if st.button(t("assistant.clear"), width="stretch"):
+        st.session_state["assistant_messages"] = []
+        st.session_state.pop("assistant_pending", None)
+        st.rerun()
+    if not settings.get("assistant_enabled", True):
+        st.info(t("assistant.off"))
+        for message in history:
+            _show(message)
+        return
+    language = "fr" if settings.get("language") == "fr" else "en"
 
     suggestions = st.columns(2)
-    for index, question in enumerate(_SUGGESTIONS):
+    for index, key in enumerate(_SUGGESTIONS):
+        question = t(key)
         if suggestions[index % 2].button(question, key=f"suggest_{index}", width="stretch"):
             st.session_state["assistant_pending"] = {
                 "question": question,
@@ -90,7 +84,7 @@ def render() -> None:
     for message in history:
         _show(message)
 
-    typed = st.chat_input("Ask about the console")
+    typed = st.chat_input(t("assistant.placeholder"))
     pending = st.session_state.pop("assistant_pending", None)
     question = (typed or "").strip()
     context = None
@@ -107,6 +101,8 @@ def render() -> None:
         history=history[:-1],
         decision_context=context if isinstance(context, dict) else None,
         language=language,
+        model=str(settings.get("chat_model") or ""),
+        answer_length=str(settings.get("answer_length") or "short"),
     )
     with st.chat_message("assistant"):
         st.write_stream(stream)

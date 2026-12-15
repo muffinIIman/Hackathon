@@ -110,6 +110,21 @@ def init_db(path: Path | None = None) -> Path:
     return db_path
 
 
+def count_decisions(path: Path | None = None) -> int:
+    """How many scored payments are stored. Missing file counts as zero."""
+    db_path = _db_path(path)
+    if not db_path.is_file():
+        return 0
+    try:
+        with _connect(db_path) as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM decisions").fetchone()
+    except sqlite3.Error:
+        return 0
+    if row is None:
+        return 0
+    return int(row["n"])
+
+
 def log_decision(result: dict, payment: dict, *, path: Path | None = None) -> int:
     """Store one ``score_payment`` result and the payment it scored.
 

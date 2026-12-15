@@ -274,7 +274,7 @@ def _structured(payload: Any) -> str | None:
     return None
 
 
-def verify(text: str, *, now: datetime | None = None) -> dict[str, Any]:
+def verify(text: str, *, now: datetime | None = None, max_age: timedelta | None = None) -> dict[str, Any]:
     """Check the signature, the merchant, and the 15-minute lifetime.
 
     ``reason`` is empty when the code is valid. Otherwise it is one of
@@ -303,7 +303,8 @@ def verify(text: str, *, now: datetime | None = None) -> dict[str, Any]:
         return _result(False, "unknown merchant", payload)
     clock = _as_utc(now or datetime.now(timezone.utc))
     age = clock - _as_utc(payload["created_at"])
-    if age > MAX_AGE:
+    limit = MAX_AGE if max_age is None else max_age
+    if age > limit:
         return _result(False, "expired", payload)
     return _result(True, "", payload)
 

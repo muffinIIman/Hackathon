@@ -13,7 +13,7 @@ import streamlit as st
 
 from app.common import configure_page
 
-configure_page("Analyst queue")
+configure_page("nav.queue")
 
 from app.common import (
     format_when,
@@ -27,14 +27,13 @@ from app.common import (
     simulated_tag,
     visible_reviews,
 )
+from app.i18n import t
+from app.settings_store import current_settings
 from src.db import list_log_rows, record_disposition
 
 
-_TOAST = {
-    "confirmed_fraud": "Marked as fraud. The case left the queue.",
-    "legitimate": "Marked as legitimate. The case left the queue.",
-    "escalated": "Escalated. This case stays open.",
-}
+def _toast(disposition: str) -> str:
+    return t(f"queue.toast.{disposition}")
 
 
 def _case(item: dict) -> None:
@@ -43,7 +42,7 @@ def _case(item: dict) -> None:
     when = format_when(payment["timestamp"])
     amount = money(float(payment.get("amount_dzd") or 0))
     tone, origin = review_origin(item)
-    demo = '<span class="origin-tag demo">DEMO</span>' if is_demo_case(item) else ""
+    demo = f'<span class="origin-tag demo">{escape(t("app.demo"))}</span>' if is_demo_case(item) else ""
     with st.container(border=True):
         st.markdown(
             '<div class="queue-card"></div>'
@@ -64,19 +63,19 @@ def _case(item: dict) -> None:
         fraud, legit, escalate = st.columns(3)
         with fraud:
             st.markdown('<span class="slot-fraud"></span>', unsafe_allow_html=True)
-            open_fraud = st.button("Fraud", key=f"cf_{transaction_id}", width="stretch", disabled=busy)
+            open_fraud = st.button(t("queue.fraud"), key=f"cf_{transaction_id}", width="stretch", disabled=busy)
         with legit:
             st.markdown('<span class="slot-legit"></span>', unsafe_allow_html=True)
             open_legit = st.button(
-                "Legitimate", key=f"leg_{transaction_id}", width="stretch", disabled=busy
+                t("queue.legit"), key=f"leg_{transaction_id}", width="stretch", disabled=busy
             )
         with escalate:
             st.markdown('<span class="slot-escalate"></span>', unsafe_allow_html=True)
             open_esc = st.button(
-                "Escalate", key=f"esc_{transaction_id}", width="stretch", disabled=busy
+                t("queue.escalate"), key=f"esc_{transaction_id}", width="stretch", disabled=busy
             )
         if st.button(
-            "Explain this decision",
+            t("explain.button"),
             key=f"explain_q_{transaction_id}",
             width="stretch",
             disabled=busy,
@@ -91,14 +90,17 @@ def _case(item: dict) -> None:
                 st.session_state[f"open_{transaction_id}"] = "escalated"
         pending = st.session_state.get(f"open_{transaction_id}")
         if pending:
+            analyst_key = f"analyst_{transaction_id}"
+            if analyst_key not in st.session_state:
+                st.session_state[analyst_key] = current_settings().get("analyst_name") or ""
             analyst = st.text_input(
-                "Analyst name",
-                key=f"analyst_{transaction_id}",
+                t("queue.analyst"),
+                key=analyst_key,
                 disabled=busy,
                 persist_state="session",
             )
             note = st.text_input(
-                "Note (optional)",
+                t("queue.note"),
                 key=f"note_{transaction_id}",
                 disabled=busy,
                 persist_state="session",
@@ -106,10 +108,10 @@ def _case(item: dict) -> None:
             name_msg = st.empty()
             confirm, cancel = st.columns(2)
             do_confirm = confirm.button(
-                "Confirm", key=f"rec_{transaction_id}", width="stretch", disabled=busy
+                t("queue.confirm"), key=f"rec_{transaction_id}", width="stretch", disabled=busy
             )
             do_cancel = cancel.button(
-                "Cancel", key=f"cancel_{transaction_id}", width="stretch", disabled=busy
+                t("queue.cancel"), key=f"cancel_{transaction_id}", width="stretch", disabled=busy
             )
             if do_cancel:
                 st.session_state.pop(f"open_{transaction_id}", None)
@@ -117,7 +119,7 @@ def _case(item: dict) -> None:
             if do_confirm:
                 if not analyst.strip():
                     name_msg.markdown(
-                        '<div class="field-error">Enter the analyst name.</div>',
+                        f'<div class="field-error">{escape(t("queue.err.name"))}</div>',
                         unsafe_allow_html=True,
                     )
                 else:
@@ -131,13 +133,13 @@ def _case(item: dict) -> None:
 
 
 def render() -> None:
-    shell("queue", "Analyst queue", "Open reviews, highest score first")
-    show_demo = st.toggle(
-        "Show demo cases", value=True, key="show_demo_cases", persist_state="session"
-    )
+    shell("queue", t("nav.queue"), t("queue.subtitle"))
+    if "show_demo_cases" not in st.session_state:
+        st.session_state["show_demo_cases"] = bool(current_settings()["show_demo_cases"])
+    show_demo = st.toggle(t("queue.show_demo"), key="show_demo_cases", persist_state="session")
     queue = visible_reviews(show_demo)
     if not queue:
-        st.info("No open reviews — the queue is clear")
+        st.info(t("queue.empty"))
     for start in range(0, len(queue), 3):
         columns = st.columns(3)
         for column, item in zip(columns, queue[start : start + 3]):
@@ -155,23 +157,28 @@ def render() -> None:
         )
         st.session_state.pop(f"open_{job['transaction_id']}", None)
         st.session_state.pop("queue_saving", None)
-        st.toast(_TOAST[job["disposition"]])
+        st.toast(_toast(job["disposition"]))
         st.rerun()
 
     simulated = [row for row in list_log_rows() if int(row["is_simulated"] or 0) == 1]
     if not simulated:
         return
-    st.markdown('<div class="card-title" style="margin-top:8px">Simulated dispositions</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="card-title" style="margin-top:8px">{escape(t("queue.simulated"))}</div>',
+        unsafe_allow_html=True,
+    )
     for start in range(0, len(simulated), 3):
         columns = st.columns(3)
         for column, row in zip(columns, simulated[start : start + 3]):
             with column:
                 with st.container(border=True):
                     simulated_tag()
+                    score_text = f"{float(row['score']):.4f}"
                     st.markdown(
                         f'<div class="q-payer">{escape(str(row["transaction_id"]))}</div>'
-                        f'<div class="q-meta">{escape(str(row["disposition"]))} · '
-                        f'score {float(row["score"]):.4f} · {escape(str(row["payer_id"]))}</div>',
+                        f'<div class="q-meta">{escape(t("choice.disposition." + str(row["disposition"])))} · '
+                        f'{escape(t("queue.score_meta", score=score_text))} · '
+                        f'{escape(str(row["payer_id"]))}</div>',
                         unsafe_allow_html=True,
                     )
                     if row["note"]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 
@@ -16,21 +16,31 @@ import streamlit as st
 
 from app.common import configure_page
 
-configure_page("QR payments")
+configure_page("nav.qr")
 
 from app.common import (
+    LEGACY_DEVICE,
+    LEGACY_LOCATION,
+    LEGACY_PAYER,
+    LEGACY_QR_SOURCE,
     choose_coordinates,
     choose_device,
     format_when,
     guard,
     history_before,
     icon_path,
+    location_mode,
+    migrate_choice,
     money,
     payer_home,
+    qr_reason_text,
+    qr_was_altered,
     section_title,
     shell,
     show_decision,
 )
+from app.i18n import t
+from app.settings_store import current_settings
 from src.db import log_decision
 from src.qr import (
     build_payload,
@@ -73,14 +83,14 @@ def _payload_facts(payload: dict) -> None:
         shown = "—"
     _facts(
         [
-            ("Merchant", str(payload.get("merchant_id") or "—")),
-            ("Wilaya", str(payload.get("merchant_wilaya") or "—")),
-            ("Amount", shown),
-            ("Currency", str(payload.get("currency") or "—")),
-            ("Reference", str(payload.get("reference") or "—")),
-            ("Created", when),
-            ("Nonce", str(payload.get("nonce") or "—")),
-            ("Version", str(payload.get("version") if payload.get("version") is not None else "—")),
+            (t("qr.fact.merchant"), str(payload.get("merchant_id") or "—")),
+            (t("qr.fact.wilaya"), str(payload.get("merchant_wilaya") or "—")),
+            (t("qr.fact.amount"), shown),
+            (t("qr.fact.currency"), str(payload.get("currency") or "—")),
+            (t("qr.fact.reference"), str(payload.get("reference") or "—")),
+            (t("qr.fact.created"), when),
+            (t("qr.fact.nonce"), str(payload.get("nonce") or "—")),
+            (t("qr.fact.version"), str(payload.get("version") if payload.get("version") is not None else "—")),
         ]
     )
 
@@ -92,21 +102,21 @@ def _inline(slot, message: str) -> None:
 
 def _reject_card(reason: str, payload: dict | None) -> None:
     note = ""
-    if isinstance(payload, dict) and reason == "signature mismatch (QR altered)":
+    if isinstance(payload, dict) and qr_was_altered(reason):
         merchant = str(payload.get("merchant_id") or "—")
         try:
             shown = money(float(payload.get("amount_dzd")))
         except (TypeError, ValueError):
             shown = "—"
         note = (
-            '<div class="qr-reject-note">The code says '
-            f"{escape(merchant)} · {escape(shown)}, and the signature was not updated.</div>"
+            '<div class="qr-reject-note">'
+            f"{escape(t('qr.reject_note', merchant=merchant, amount=shown))}</div>"
         )
     st.markdown(
         '<div class="qr-reject"><div class="qr-reject-row">'
         f"{_svg_img('block')}"
-        "<div><strong>QR rejected</strong>"
-        f"<div>{escape(reason)}</div>{note}</div></div></div>",
+        f"<div><strong>{escape(t('qr.rejected'))}</strong>"
+        f"<div>{escape(qr_reason_text(reason))}</div>{note}</div></div></div>",
         unsafe_allow_html=True,
     )
 
@@ -119,7 +129,7 @@ def _first_payment(bundle: dict, payer_id: str):
 
 
 def _source_text(source: str, upload) -> str | None:
-    if source == "Just generated":
+    if source == "generated":
         text = st.session_state.get("qr_text")
         return text if isinstance(text, str) and text else None
     if upload is None:
@@ -128,9 +138,13 @@ def _source_text(source: str, upload) -> str | None:
 
 
 def _payer(bundle: dict, payer_choice: str, typed_payer: str, typed_home: str) -> tuple[str, str]:
-    if payer_choice == "Type a payer id":
+    if payer_choice == "typed":
         return typed_payer.strip(), typed_home
     return payer_choice, payer_home(bundle, payer_choice) or typed_home
+
+
+def _qr_limit() -> timedelta:
+    return timedelta(minutes=int(current_settings()["qr_expiry_minutes"]))
 
 
 def _finish(kind: str, **payload) -> None:
@@ -166,32 +180,28 @@ def _score(bundle: dict, payer_id: str, home: str, checked: dict, device_key: st
         payment.pop("tx_latitude", None)
         payment.pop("tx_longitude", None)
     history = history_before(bundle, payer_id, payment["merchant_id"], stamp)
-    with st.spinner("Scoring this payment"):
+    with st.spinner(t("qr.spinner")):
         result = score_payment(payment, history)
         log_decision(result, payment)
     _finish("scored", result=result, payload=payload)
 
 
 def render() -> None:
-    bundle = shell(
-        "qr",
-        "QR payments",
-        "A merchant code is signed here, then checked before it is scored",
-    )
+    bundle = shell("qr", t("nav.qr"), t("qr.subtitle"))
     remember_merchants(bundle["raw"])
     payers = bundle["payers"]
     merchants = bundle["merchants"]
     if not merchants or not payers:
-        st.info("The local payment history has no merchants to code.")
+        st.info(t("qr.empty"))
         return
     payer_index = payers.index(bundle["default_payer"]) + 1 if bundle["default_payer"] in payers else 1
     merchant_index = merchants.index(bundle["default_merchant"]) if bundle["default_merchant"] in merchants else 0
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
-            section_title("Merchant code")
+            section_title(t("qr.merchant_code"))
             merchant_id = st.selectbox(
-                "Merchant",
+                t("qr.merchant"),
                 merchants,
                 index=merchant_index,
                 key="qr_merchant",
@@ -199,7 +209,7 @@ def render() -> None:
             )
             amount_col, reference_col = st.columns(2)
             amount = amount_col.number_input(
-                "Amount DZD",
+                t("qr.amount"),
                 min_value=0.0,
                 value=500.0,
                 step=50.0,
@@ -208,18 +218,18 @@ def render() -> None:
             )
             amount_msg = amount_col.empty()
             reference = reference_col.text_input(
-                "Reference",
+                t("qr.reference"),
                 value="INV.2026.1",
                 max_chars=80,
                 key="qr_reference",
                 persist_state="session",
             )
             reference_msg = reference_col.empty()
-            generated = st.button("Generate QR", type="primary", width="stretch")
+            generated = st.button(t("qr.generate"), type="primary", width="stretch")
             if generated:
                 problems = {
-                    "amount": "" if amount > 0 else "Amount must be greater than 0.",
-                    "reference": "" if reference.strip() else "A reference is required.",
+                    "amount": "" if amount > 0 else t("qr.err.amount"),
+                    "reference": "" if reference.strip() else t("qr.err.reference"),
                 }
                 _inline(amount_msg, problems["amount"])
                 _inline(reference_msg, problems["reference"])
@@ -238,7 +248,7 @@ def render() -> None:
             if "qr_png" in st.session_state:
                 st.image(st.session_state["qr_png"], width=260)
                 st.download_button(
-                    "Download PNG",
+                    t("qr.download"),
                     data=st.session_state["qr_png"],
                     file_name="payment-qr.png",
                     mime="image/png",
@@ -246,71 +256,79 @@ def render() -> None:
                     key="qr_download",
                 )
                 _payload_facts(st.session_state["qr_payload"])
-                st.caption("This code expires 15 minutes after it is created.")
+                st.caption(t("qr.expires", minutes=int(current_settings()["qr_expiry_minutes"])))
     with right:
         with st.container(border=True):
-            section_title("Customer payment")
+            section_title(t("qr.customer"))
+            migrate_choice("qr_source", LEGACY_QR_SOURCE)
             source = st.radio(
-                "QR",
-                ["Just generated", "Upload an image"],
+                t("qr.source"),
+                ["generated", "upload"],
+                format_func=lambda code: t(f"choice.qr.{code}"),
                 horizontal=True,
                 key="qr_source",
                 persist_state="session",
             )
             upload = None
-            if source == "Upload an image":
+            if source == "upload":
                 upload = st.file_uploader(
-                    "QR image",
+                    t("qr.image"),
                     type=["png", "jpg", "jpeg"],
                     key="qr_upload",
                 )
+            migrate_choice("qr_payer", LEGACY_PAYER)
             payer_choice = st.selectbox(
-                "Payer",
-                ["Type a payer id", *payers],
+                t("score.payer"),
+                ["typed", *payers],
                 index=payer_index,
+                format_func=lambda value: t("choice.payer.typed") if value == "typed" else value,
                 key="qr_payer",
                 persist_state="session",
             )
             payer_msg = st.empty()
             typed_payer = ""
             typed_home = bundle["wilayas"][0]
-            if payer_choice == "Type a payer id":
-                typed_payer = st.text_input("Payer id", value="", key="qr_typed_payer", persist_state="session")
+            if payer_choice == "typed":
+                typed_payer = st.text_input(t("score.payer_id"), value="", key="qr_typed_payer", persist_state="session")
                 typed_home = st.selectbox(
-                    "Home wilaya for a new payer",
+                    t("score.home_new"),
                     bundle["wilayas"],
                     key="qr_typed_home",
                     persist_state="session",
                 )
+            migrate_choice("qr_device", LEGACY_DEVICE)
+            migrate_choice("qr_location", LEGACY_LOCATION)
             device_choice = st.radio(
-                "Device",
-                ["Usual", "New", "Missing"],
+                t("score.device"),
+                ["usual", "new", "missing"],
+                format_func=lambda code: t(f"choice.device.{code}"),
                 horizontal=True,
                 key="qr_device",
                 persist_state="session",
             )
             location_choice = st.radio(
-                "Location",
-                ["Home", "Other wilaya", "Missing"],
+                t("score.location"),
+                ["home", "other", "missing"],
+                format_func=lambda code: t(f"choice.location.{code}"),
                 horizontal=True,
                 key="qr_location",
                 persist_state="session",
             )
             verify_col, tamper_col = st.columns(2)
-            verify_clicked = verify_col.button("Verify and score", type="primary", width="stretch")
-            tamper_clicked = tamper_col.button("Simulate a tampered QR", width="stretch")
+            verify_clicked = verify_col.button(t("qr.verify"), type="primary", width="stretch")
+            tamper_clicked = tamper_col.button(t("qr.tamper"), width="stretch")
             source_msg = st.empty()
 
     payer_id, home = _payer(bundle, payer_choice, typed_payer, typed_home)
-    device_key = {"Usual": "usual", "New": "new", "Missing": "missing"}[device_choice]
-    location_key = {"Home": "home wilaya", "Other wilaya": "other wilaya", "Missing": "missing"}[location_choice]
+    device_key = device_choice
+    location_key = location_mode(location_choice)
     if verify_clicked or tamper_clicked:
-        problems = { "payer": "" if payer_id else "A payer is required.", "source": "" }
+        problems = { "payer": "" if payer_id else t("qr.err.payer"), "source": "" }
         text = _source_text(source, upload)
-        if source == "Just generated" and not text:
-            problems["source"] = "Generate a QR first, or upload an image."
-        elif source == "Upload an image" and upload is None:
-            problems["source"] = "Upload a QR image."
+        if source == "generated" and not text:
+            problems["source"] = t("qr.err.generate")
+        elif source == "upload" and upload is None:
+            problems["source"] = t("qr.err.upload")
         elif text is None:
             problems["source"] = ""
         _inline(payer_msg, problems["payer"])
@@ -321,7 +339,7 @@ def render() -> None:
                 _reject(payer_id, home, {"valid": False, "reason": "malformed", "payload": None}, stamp)
             elif tamper_clicked:
                 try:
-                    current = verify(text)
+                    current = verify(text, max_age=_qr_limit())
                     base = current["payload"] if isinstance(current["payload"], dict) else {}
                     try:
                         bumped = round(float(base.get("amount_dzd")), 2) + 1000
@@ -331,9 +349,9 @@ def render() -> None:
                 except (ValueError, TypeError):
                     _reject(payer_id, home, {"valid": False, "reason": "malformed", "payload": None}, stamp)
                 else:
-                    _reject(payer_id, home, verify(altered), stamp)
+                    _reject(payer_id, home, verify(altered, max_age=_qr_limit()), stamp)
             else:
-                checked = verify(text)
+                checked = verify(text, max_age=_qr_limit())
                 if not checked["valid"]:
                     _reject(payer_id, home, checked, stamp)
                 else:
@@ -341,8 +359,7 @@ def render() -> None:
                     if first is not None and stamp < pd.Timestamp(first):
                         _inline(
                             source_msg,
-                            "This date is before the payer's first payment "
-                            f"({format_when(first)}).",
+                            t("qr.err.when", when=format_when(first)),
                         )
                     else:
                         _score(bundle, payer_id, home, checked, device_key, location_key, stamp)

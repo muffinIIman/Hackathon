@@ -17,6 +17,8 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app.i18n import t
+from app.settings_store import current_settings, ensure_settings
 from src import config
 from src.explain import reason_contribution, reason_text
 from src.model_io import load_model
@@ -37,15 +39,15 @@ DECISION_MEANING = {
     "block": "Payment stopped",
 }
 NAV = (
-    ("overview", "Overview", "nav_overview.svg", "Home.py"),
-    ("score", "Score a payment", "nav_score.svg", "pages/1_Score_a_payment.py"),
-    ("qr", "QR payments", "nav_qr.svg", "pages/7_QR_payments.py"),
-    ("queue", "Analyst queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
-    ("log", "Decision log", "nav_log.svg", "pages/3_Decision_log.py"),
-    ("performance", "Model performance", "nav_performance.svg", "pages/4_Model_performance.py"),
-    ("burst", "Burst attack demo", "nav_burst.svg", "pages/5_Burst_attack_demo.py"),
-    ("about", "About the data", "nav_about.svg", "pages/6_About_the_data.py"),
-    ("assistant", "Assistant", "nav_assistant.svg", "pages/8_Assistant.py"),
+    ("overview", "nav.overview", "nav_overview.svg", "Home.py"),
+    ("score", "nav.score", "nav_score.svg", "pages/1_Score_a_payment.py"),
+    ("qr", "nav.qr", "nav_qr.svg", "pages/7_QR_payments.py"),
+    ("queue", "nav.queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
+    ("log", "nav.log", "nav_log.svg", "pages/3_Decision_log.py"),
+    ("performance", "nav.performance", "nav_performance.svg", "pages/4_Model_performance.py"),
+    ("burst", "nav.burst", "nav_burst.svg", "pages/5_Burst_attack_demo.py"),
+    ("about", "nav.about", "nav_about.svg", "pages/6_About_the_data.py"),
+    ("assistant", "nav.assistant", "nav_assistant.svg", "pages/8_Assistant.py"),
 )
 SCENARIO_LABELS = {
     "burst": "Burst",
@@ -412,8 +414,52 @@ def review_origin(item: dict) -> tuple[str, str]:
         if isinstance(rule, dict) and rule.get("name")
     ]
     if model == "approve" and names:
-        return "rule", "Sent by rule: " + ", ".join(names)
-    return "model", "Sent by model"
+        return "rule", t("origin.rule", names=", ".join(names))
+    return "model", t("origin.model")
+
+
+def decision_label(name: str) -> str:
+    label = t(f"decision.{name}")
+    return name if label == f"decision.{name}" else label
+
+
+def scenario_name(key: str) -> str:
+    label = t(f"scenario.{key}")
+    if label == f"scenario.{key}":
+        return SCENARIO_LABELS.get(key, key)
+    return label
+
+
+LEGACY_PAYER = {"Type a payer id": "typed"}
+LEGACY_DEVICE = {"Usual": "usual", "New": "new", "Missing": "missing"}
+LEGACY_LOCATION = {"Home": "home", "Other wilaya": "other", "Missing": "missing"}
+LEGACY_QR_SOURCE = {"Just generated": "generated", "Upload an image": "upload"}
+
+
+def migrate_choice(key: str, mapping: dict[str, str]) -> None:
+    """Map an older widget value onto the current code, once."""
+    current = st.session_state.get(key)
+    if isinstance(current, str) and current in mapping:
+        st.session_state[key] = mapping[current]
+
+
+def location_mode(choice: str) -> str:
+    """Map a settings-safe location code to the scorer's location choice."""
+    return {"home": "home wilaya", "other": "other wilaya"}.get(choice, "missing")
+
+
+def qr_was_altered(reason: str) -> bool:
+    return reason == "signature mismatch (QR altered)"
+
+
+def qr_reason_text(reason: str) -> str:
+    key = {
+        "malformed": "qr.reason.malformed",
+        "signature mismatch (QR altered)": "qr.reason.tampered",
+        "unknown merchant": "qr.reason.unknown",
+        "expired": "qr.reason.expired",
+    }.get(reason)
+    return t(key) if key else reason
 
 
 def visible_reviews(show_demo: bool = True) -> list[dict]:
@@ -442,10 +488,11 @@ def payment_clocks() -> dict[str, str]:
     return {str(tid): "" if stamp is None else str(stamp) for tid, stamp in rows}
 
 
-def configure_page(name: str) -> None:
+def configure_page(title_key: str) -> None:
     """First Streamlit call on a page: title, wide layout, local favicon."""
+    ensure_settings()
     st.set_page_config(
-        page_title=f"{name} · QR Fraud Console",
+        page_title=f"{t(title_key)} · {t('app.name')}",
         page_icon=str(FAVICON),
         layout="wide",
         initial_sidebar_state="expanded",
@@ -458,18 +505,37 @@ def guard(page) -> None:
         page()
     except FileNotFoundError:
         inject_css()
-        st.error("The saved model is not available. Restore it, then open the console again.")
+        st.error(t("app.model_missing"))
     except Exception:
         inject_css()
-        st.error("This page could not finish. The details stayed on this laptop.")
+        st.error(t("app.page_failed"))
 
 
 def money(value: float) -> str:
-    return f"{float(value):,.2f} DZD"
+    text = f"{float(value):,.2f}"
+    if current_settings().get("amount_format") == "space":
+        text = text.replace(",", " ").replace(".", ",")
+    return f"{text} DZD"
 
 
 def score_text(value: float) -> str:
     return f"{float(value):.4f}"
+
+
+def _month_name(stamp: pd.Timestamp) -> str:
+    return t(f"month.{int(stamp.month)}")
+
+
+def format_day(value) -> str:
+    stamp = pd.Timestamp(value)
+    if pd.isna(stamp):
+        return "—"
+    fmt = current_settings().get("date_format", "day_mon")
+    if fmt == "iso":
+        return stamp.strftime("%Y-%m-%d")
+    if fmt == "dmy":
+        return stamp.strftime("%d/%m/%Y")
+    return f"{stamp.day} {_month_name(stamp)} {stamp.year}"
 
 
 def format_when(value, seconds: bool = False) -> str:
@@ -477,7 +543,12 @@ def format_when(value, seconds: bool = False) -> str:
     if pd.isna(stamp):
         return "—"
     clock = stamp.strftime("%H:%M:%S" if seconds else "%H:%M")
-    return f"{stamp.day} {stamp.strftime('%b %Y')}, {clock}"
+    fmt = current_settings().get("date_format", "day_mon")
+    if fmt == "iso":
+        return f"{stamp.strftime('%Y-%m-%d')} {clock}"
+    if fmt == "dmy":
+        return f"{stamp.strftime('%d/%m/%Y')} {clock}"
+    return f"{stamp.day} {_month_name(stamp)} {stamp.year}, {clock}"
 
 
 _SVG_NS = "htt" + "p://www.w3.org/2000/svg"
@@ -519,6 +590,17 @@ def _sidebar(page_id: str) -> None:
                 f'[data-testid="stSidebar"] a[href="{href}"] '
                 "{ background: #134E4A; color: #5EEAD4 !important; border-color: #14B8A6; }"
             )
+    settings_href = "Settings"
+    settings_uri = _svg_uri("nav_settings.svg")
+    rules.append(
+        f'[data-testid="stSidebar"] a[href="{settings_href}"]::before '
+        f'{{ background-image: url("{settings_uri}"); }}'
+    )
+    if page_id == "settings":
+        rules.append(
+            f'[data-testid="stSidebar"] a[href="{settings_href}"] '
+            "{ background: #134E4A; color: #5EEAD4 !important; border-color: #14B8A6; }"
+        )
     if open_reviews:
         rules.append(
             '[data-testid="stSidebar"] a[href="Analyst_queue"]::after {'
@@ -532,21 +614,24 @@ def _sidebar(page_id: str) -> None:
         st.markdown(
             f"<style>{''.join(rules)}</style>"
             f'<div class="side-head"><img class="side-logo" alt="" src="{logo}"/>'
-            '<div><div class="side-brand">QR Fraud Console</div>'
-            '<div class="side-sub">Instant payments · DZD</div></div></div>'
+            f'<div><div class="side-brand">{escape(t("app.name"))}</div>'
+            f'<div class="side-sub">{escape(t("app.sub"))}</div></div></div>'
             '<div class="side-gap"></div>',
             unsafe_allow_html=True,
         )
-        for _key, label, _icon_file, script in NAV:
-            st.page_link(script, label=label, width="stretch")
+        for _key, label_key, _icon_file, script in NAV:
+            st.page_link(script, label=t(label_key), width="stretch")
         st.markdown(
-            '<div class="offline-card"><strong>Running offline</strong>'
-            "All scoring local<br>0 network calls</div>",
+            '<div class="offline-card"><strong>'
+            f'{escape(t("app.offline.title"))}</strong>'
+            f'{escape(t("app.offline.local"))}<br>{escape(t("app.offline.calls"))}</div>',
             unsafe_allow_html=True,
         )
+        st.page_link("pages/9_Settings.py", label=t("nav.settings"), width="stretch")
 
 
-EXPLAIN_QUESTION = "Why was this payment given this decision?"
+def explain_question() -> str:
+    return t("explain.question")
 
 
 def decision_context(record: dict) -> dict:
@@ -575,7 +660,7 @@ def decision_context(record: dict) -> dict:
 def open_explanation(record: dict) -> None:
     """Open the Assistant with this decision and the explain question."""
     st.session_state["assistant_pending"] = {
-        "question": EXPLAIN_QUESTION,
+        "question": explain_question(),
         "decision_context": decision_context(record),
     }
     st.switch_page("pages/8_Assistant.py")
@@ -583,8 +668,9 @@ def open_explanation(record: dict) -> None:
 
 def shell(page_id: str, title: str, subtitle: str) -> dict:
     """Sidebar, one-line page header, and the cached model runtime."""
+    ensure_settings()
     inject_css()
-    with st.spinner("Loading the console"):
+    with st.spinner(t("app.loading")):
         bundle = runtime()
     _sidebar(page_id)
     st.markdown(
@@ -594,14 +680,13 @@ def shell(page_id: str, title: str, subtitle: str) -> dict:
         f'<div class="page-sub">{escape(subtitle)}</div>'
         "</div>"
         '<div class="pills">'
-        '<span class="pill synth">SYNTHETIC DATA</span>'
-        f'<span class="pill mono">model {escape(bundle["version"])}</span>'
+        f'<span class="pill synth">{escape(t("app.synthetic"))}</span>'
+        f'<span class="pill mono">{escape(t("app.model_pill", version=bundle["version"]))}</span>'
         "</div></div>",
         unsafe_allow_html=True,
     )
     st.markdown(
-        f'<div class="app-footer">QR Fraud Console · model {escape(bundle["version"])}'
-        " · synthetic data · runs offline</div>",
+        f'<div class="app-footer">{escape(t("app.footer", version=bundle["version"]))}</div>',
         unsafe_allow_html=True,
     )
     return bundle
@@ -644,14 +729,14 @@ def reason_bar_html(reasons: list) -> str:
 def reason_bars(reasons: list) -> None:
     html = reason_bar_html(reasons)
     if not html:
-        st.caption("No plain-language reason for this payment.")
+        st.caption(t("app.no_reason"))
         return
     st.markdown(html, unsafe_allow_html=True)
 
 
 def reason_chips(reasons: list, tone: str = "amber") -> None:
     if not reasons:
-        st.caption("No plain-language reason for this payment.")
+        st.caption(t("app.no_reason"))
         return
     chips = "".join(
         f'<span class="chip {tone}">{escape(reason_text(text))}</span>' for text in reasons
@@ -671,7 +756,7 @@ def score_gauge(score: float, review_threshold: float, block_threshold: float) -
         return min(100.0, max(0.0, (value - window) / span * 100))
 
     marker = 0.0 if score_c < window else _zoom(score_c)
-    note = "The score is below 0.90, so the marker sits on the left edge." if score_c < window else ""
+    note = t("gauge.low") if score_c < window else ""
     st.markdown(
         '<div class="track">'
         f'<div class="seg-ok" style="width:{_zoom(review_c):.2f}%"></div>'
@@ -681,11 +766,11 @@ def score_gauge(score: float, review_threshold: float, block_threshold: float) -
         "</div>"
         '<div class="tick-row">'
         '<span class="end" style="left:0">0.90</span>'
-        f'<span class="mark" style="left:{_zoom(review_c):.2f}%">review {review_c:.3f}</span>'
-        f'<span class="mark" style="left:{_zoom(block_c):.2f}%">block {block_c:.3f}</span>'
+        f'<span class="mark" style="left:{_zoom(review_c):.2f}%">{escape(t("gauge.review", value=f"{review_c:.3f}"))}</span>'
+        f'<span class="mark" style="left:{_zoom(block_c):.2f}%">{escape(t("gauge.block", value=f"{block_c:.3f}"))}</span>'
         '<span class="end" style="right:0">1.00</span>'
         "</div>"
-        + (f'<div class="gauge-note">{note}</div>' if note else ""),
+        + (f'<div class="gauge-note">{escape(note)}</div>' if note else ""),
         unsafe_allow_html=True,
     )
 
@@ -694,9 +779,14 @@ def show_decision(result: dict) -> None:
     decision = str(result["decision"])
     model_decision = str(result["model_decision"])
     color = DECISION_COLOR.get(decision, "#94A3B8")
-    meaning = DECISION_MEANING.get(decision, "")
+    meaning = t(f"decision.{decision}.mean")
+    if meaning == f"decision.{decision}.mean":
+        meaning = DECISION_MEANING.get(decision, "")
     rules = result["rules_fired"] or []
-    rule_names = ", ".join(str(rule["name"]) for rule in rules) if rules else "none"
+    rule_names = ", ".join(str(rule["name"]) for rule in rules) if rules else t("app.none")
+    word = t(f"decision.{decision}.word")
+    if word == f"decision.{decision}.word":
+        word = decision.upper()
     with st.container(border=True):
         st.markdown(
             f'<span class="tone-{escape(decision)}"></span>'
@@ -710,13 +800,13 @@ def show_decision(result: dict) -> None:
                 st.image(str(icon_path(decision)), width=56)
             with word_col:
                 st.markdown(
-                    f'<div class="decision-word" style="color:{color}">{escape(decision.upper())}</div>'
+                    f'<div class="decision-word" style="color:{color}">{escape(word)}</div>'
                     f'<div class="decision-mean">{escape(meaning)}</div>',
                     unsafe_allow_html=True,
                 )
         with middle:
             st.markdown(
-                '<div class="fraud-score-label">Fraud score</div>'
+                f'<div class="fraud-score-label">{escape(t("card.score"))}</div>'
                 f'<div class="fraud-score-value">{score_text(result["score"])}</div>',
                 unsafe_allow_html=True,
             )
@@ -725,17 +815,20 @@ def show_decision(result: dict) -> None:
             latency = result.get("latency_ms")
             if latency is not None:
                 st.markdown(
-                    f'<div class="gauge-note">Scored in {float(latency):.0f} ms</div>',
+                    f'<div class="gauge-note">{escape(t("card.scored_in", ms=f"{float(latency):.0f}"))}</div>',
                     unsafe_allow_html=True,
                 )
         with right:
-            st.markdown('<div class="fraud-score-label">Why</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="fraud-score-label">{escape(t("card.why"))}</div>',
+                unsafe_allow_html=True,
+            )
             reason_bars(result["reasons"])
             st.markdown(
                 '<div class="why-line">'
-                f'<strong>Rules fired:</strong> {escape(rule_names)}'
-                f' · <strong>Model:</strong> {escape(model_decision)}'
-                f' · <strong>Final:</strong> {escape(decision)}'
+                f'<strong>{escape(t("card.rules"))}</strong> {escape(rule_names)}'
+                f' · <strong>{escape(t("card.model"))}</strong> {escape(decision_label(model_decision))}'
+                f' · <strong>{escape(t("card.final"))}</strong> {escape(decision_label(decision))}'
                 "</div>",
                 unsafe_allow_html=True,
             )
@@ -821,7 +914,7 @@ def synthetic_banner() -> None:
     st.markdown(
         '<div style="background:#fff3cd;color:#6b5200;padding:12px 16px;'
         'border-radius:8px;font-weight:700;margin-bottom:12px;">'
-        "SYNTHETIC DATA — these payments are generated, not real customers."
+        f"{escape(t('app.synthetic_banner'))}"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -843,7 +936,7 @@ def decision_badge(decision: str) -> None:
 
 def simulated_tag() -> None:
     st.markdown(
-        '<span class="pill synth">SIMULATED</span>',
+        f'<span class="pill synth">{escape(t("app.simulated"))}</span>',
         unsafe_allow_html=True,
     )
 

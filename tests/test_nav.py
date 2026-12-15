@@ -24,3 +24,17 @@ def test_every_page_renders_headless():
         app = AppTest.from_file(str(path), default_timeout=180)
         app.run()
         assert not app.exception, (path.name, app.exception)
+
+
+def test_every_page_renders_in_arabic():
+    from streamlit.testing.v1 import AppTest
+
+    from app.settings_store import defaults
+
+    settings = defaults()
+    settings["language"] = "ar"
+    for path in PAGES:
+        app = AppTest.from_file(str(path), default_timeout=180)
+        app.session_state["app_settings"] = dict(settings)
+        app.run()
+        assert not app.exception, (path.name, app.exception)

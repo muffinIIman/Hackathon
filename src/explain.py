@@ -16,16 +16,6 @@ import numpy as np
 import pandas as pd
 import shap
 
-_WEEKDAYS = (
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-)
-_NIGHT = "Payment during the night (01:00–05:00)"
 _DUST = 1e-3
 
 _explainer: Any = None
@@ -61,132 +51,157 @@ def _as_int(value: Any) -> int:
     return int(round(float(value)))
 
 
-def _payments(count: int, window: str) -> str:
+def _payment_parts(count: int, window: str) -> tuple[str, dict[str, Any]]:
+    if window == "10 minutes":
+        key = "reason.payments_10min"
+    elif window == "hour":
+        key = "reason.payments_1h"
+    else:
+        key = "reason.payments_24h"
     if count == 1:
-        return f"1 payment in the last {window}"
-    return f"{count} payments in the last {window}"
+        return f"{key}_one", {}
+    return key, {"count": count}
 
 
-def _since_previous(seconds: float) -> str:
+def _since_parts(seconds: float) -> tuple[str, dict[str, Any]]:
     if seconds < 90:
         count = _as_int(seconds)
-        unit = "second" if count == 1 else "seconds"
-        return f"{count} {unit} since the previous payment"
+        if count == 1:
+            return "reason.since_second_one", {}
+        return "reason.since_seconds", {"count": count}
     if seconds < 90 * 60:
         count = _as_int(seconds / 60.0)
-        unit = "minute" if count == 1 else "minutes"
-        return f"{count} {unit} since the previous payment"
-    hours = seconds / 3600.0
-    return f"{hours:.1f} hours since the previous payment"
+        if count == 1:
+            return "reason.since_minute_one", {}
+        return "reason.since_minutes", {"count": count}
+    return "reason.since_hours", {"hours": f"{seconds / 3600.0:.1f}"}
+
+
+def feature_parts(name: str, value: Any) -> tuple[str, dict[str, Any]]:
+    """Template key and parameters for one feature sentence."""
+    if name == "amount_over_payer_median":
+        if _missing(value):
+            return "reason.no_usual_amount", {}
+        return "reason.amount_ratio", {"ratio": f"{float(value):.1f}"}
+    if name == "is_new_device_for_payer":
+        if _missing(value):
+            return "reason.device_missing", {}
+        if _on(value):
+            return "reason.new_device", {}
+        return "reason.known_device", {}
+    if name == "payer_cnt_10min":
+        return _payment_parts(_as_int(value), "10 minutes")
+    if name == "payer_cnt_1h":
+        return _payment_parts(_as_int(value), "hour")
+    if name == "payer_cnt_24h":
+        return _payment_parts(_as_int(value), "24 hours")
+    if name == "payer_amt_sum_1h":
+        return "reason.amount_1h", {"amount": f"{float(value):,.0f}"}
+    if name == "secs_since_prev_payer_tx":
+        if _missing(value):
+            return "reason.no_earlier", {}
+        return _since_parts(float(value))
+    if name == "payer_distinct_devices_24h":
+        count = _as_int(value)
+        if count == 1:
+            return "reason.devices_24h_one", {}
+        return "reason.devices_24h", {"count": count}
+    if name in {"device_id_is_missing", "is_new_device_for_payer_is_missing"}:
+        if _on(value):
+            return "reason.device_missing", {}
+        return "reason.device_present", {}
+    if name == "amount_zscore_within_category":
+        if _missing(value):
+            return "reason.zscore_unknown", {}
+        z = float(value)
+        key = "reason.zscore_above" if z >= 0 else "reason.zscore_below"
+        return key, {"value": f"{abs(z):.1f}"}
+    if name == "distance_from_home_km":
+        if _missing(value):
+            return "reason.distance_unknown", {}
+        return "reason.distance", {"km": f"{float(value):.0f}"}
+    if name == "wilaya_mismatch":
+        if _on(value):
+            return "reason.wilaya_out", {}
+        return "reason.wilaya_home", {}
+    if name == "location_is_missing":
+        if _on(value):
+            return "reason.location_unknown", {}
+        return "reason.location_present", {}
+    if name == "merchant_age_days":
+        if _missing(value):
+            return "reason.merchant_age_unknown", {}
+        days = _as_int(value)
+        if days == 1:
+            return "reason.merchant_age_one", {}
+        return "reason.merchant_age", {"days": days}
+    if name == "merchant_new_payers_24h":
+        count = _as_int(value)
+        if count == 1:
+            return "reason.new_payers_one", {}
+        return "reason.new_payers", {"count": count}
+    if name == "is_new_merchant_for_payer":
+        if _on(value):
+            return "reason.new_merchant", {}
+        return "reason.known_merchant", {}
+    if name == "hour":
+        return "reason.hour", {"hour": f"{_as_int(value) % 24:02d}"}
+    if name == "is_night":
+        if _on(value):
+            return "reason.night", {}
+        return "reason.not_night", {}
+    if name == "day_of_week":
+        return f"reason.day.{_as_int(value) % 7}", {}
+    if name == "hour_deviation_from_payer_usual":
+        if _missing(value):
+            return "reason.no_usual_time", {}
+        return "reason.hour_deviation", {"hours": f"{float(value):.1f}"}
+    if name == "secs_since_prev_payer_tx_is_missing":
+        if _on(value):
+            return "reason.no_earlier", {}
+        return "reason.earlier_on_record", {}
+    if name == "amount_over_payer_median_is_missing":
+        if _on(value):
+            return "reason.no_usual_amount", {}
+        return "reason.usual_amount_on_record", {}
+    if name == "distance_from_home_km_is_missing":
+        if _on(value):
+            return "reason.distance_unknown", {}
+        return "reason.distance_on_record", {}
+    if name == "hour_deviation_from_payer_usual_is_missing":
+        if _on(value):
+            return "reason.no_usual_time", {}
+        return "reason.usual_time_on_record", {}
+    if name == "merchant_category":
+        return "reason.category", {"label": str(value).replace("_", " ")}
+    shown = "missing" if _missing(value) else str(value)
+    return "reason.generic", {"name": name.replace("_", " "), "shown": shown}
+
+
+def render_reason(key: str, params: dict[str, Any] | None, language: str) -> str:
+    """Fill one reason template. Numbers stay in a left-to-right run in Arabic."""
+    from app.i18n import catalog
+
+    if language not in {"en", "fr", "ar"}:
+        language = "en"
+    text = catalog(language).get(key)
+    if text is None:
+        text = catalog("en").get(key, key)
+    values = dict(params or {})
+    if language == "ar":
+        values = {name: f"\u2066{value}\u2069" for name, value in values.items()}
+    if not values:
+        return text
+    try:
+        return text.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return text
 
 
 def feature_sentence(name: str, value: Any) -> str:
     """One analyst sentence for a model feature and its actual value."""
-    if name == "amount_over_payer_median":
-        if _missing(value):
-            return "No usual amount yet for this payer"
-        return f"Amount is {float(value):.1f}× this payer's usual"
-    if name == "is_new_device_for_payer":
-        if _missing(value):
-            return "Device information missing"
-        if _on(value):
-            return "First payment from this device"
-        return "Payment from a device this payer has used"
-    if name == "payer_cnt_10min":
-        return _payments(_as_int(value), "10 minutes")
-    if name == "payer_cnt_1h":
-        return _payments(_as_int(value), "hour")
-    if name == "payer_cnt_24h":
-        return _payments(_as_int(value), "24 hours")
-    if name == "payer_amt_sum_1h":
-        return f"{float(value):,.0f} DZD paid in the last hour"
-    if name == "secs_since_prev_payer_tx":
-        if _missing(value):
-            return "No earlier payment from this payer"
-        return _since_previous(float(value))
-    if name == "payer_distinct_devices_24h":
-        count = _as_int(value)
-        if count == 1:
-            return "1 different device in the last 24 hours"
-        return f"{count} different devices in the last 24 hours"
-    if name == "device_id_is_missing":
-        if _on(value):
-            return "Device information missing"
-        return "Device information is on the payment"
-    if name == "amount_zscore_within_category":
-        if _missing(value):
-            return "Amount cannot be compared with this category yet"
-        z = float(value)
-        side = "above" if z >= 0 else "below"
-        return (
-            f"Amount is {abs(z):.1f} standard deviations {side} "
-            "the usual for this category"
-        )
-    if name == "distance_from_home_km":
-        if _missing(value):
-            return "Distance from home is unavailable"
-        return f"Payment {float(value):.0f} km from home"
-    if name == "wilaya_mismatch":
-        if _on(value):
-            return "Merchant is outside this payer's home wilaya"
-        return "Merchant is in this payer's home wilaya"
-    if name == "location_is_missing":
-        if _on(value):
-            return "Location unavailable"
-        return "Location is on the payment"
-    if name == "merchant_age_days":
-        if _missing(value):
-            return "Merchant registration date is missing"
-        days = _as_int(value)
-        unit = "day" if days == 1 else "days"
-        return f"Merchant registered {days} {unit} ago"
-    if name == "merchant_new_payers_24h":
-        count = _as_int(value)
-        if count == 1:
-            return "1 new payer at this merchant in the last 24 hours"
-        return f"{count} new payers at this merchant in the last 24 hours"
-    if name == "is_new_merchant_for_payer":
-        if _on(value):
-            return "First payment at this merchant"
-        return "A merchant this payer has paid before"
-    if name == "hour":
-        return f"Payment at {_as_int(value) % 24:02d}:00"
-    if name == "is_night":
-        if _on(value):
-            return _NIGHT
-        return "Payment is outside the night window (01:00–05:00)"
-    if name == "day_of_week":
-        index = _as_int(value) % 7
-        return f"Payment on {_WEEKDAYS[index]}"
-    if name == "hour_deviation_from_payer_usual":
-        if _missing(value):
-            return "No usual time of day yet for this payer"
-        return f"{float(value):.1f} hours from this payer's usual time"
-    if name == "secs_since_prev_payer_tx_is_missing":
-        if _on(value):
-            return "No earlier payment from this payer"
-        return "An earlier payment from this payer is on record"
-    if name == "is_new_device_for_payer_is_missing":
-        if _on(value):
-            return "Device information missing"
-        return "Device information is on the payment"
-    if name == "amount_over_payer_median_is_missing":
-        if _on(value):
-            return "No usual amount yet for this payer"
-        return "A usual amount is on record for this payer"
-    if name == "distance_from_home_km_is_missing":
-        if _on(value):
-            return "Distance from home is unavailable"
-        return "Distance from home is on record"
-    if name == "hour_deviation_from_payer_usual_is_missing":
-        if _on(value):
-            return "No usual time of day yet for this payer"
-        return "A usual time of day is on record for this payer"
-    if name == "merchant_category":
-        label = str(value).replace("_", " ")
-        return f"Merchant category is {label}"
-    shown = "missing" if _missing(value) else value
-    return f"{name.replace('_', ' ')} is {shown}"
+    key, params = feature_parts(name, value)
+    return render_reason(key, params, "en")
 
 
 def _observed(name: str, features: dict[str, Any], model_row: pd.Series, merchant_category: str) -> Any:
@@ -228,13 +243,17 @@ def top_shap_reasons(
     reasons = []
     seen: set[str] = set()
     for name, contribution in ranked[:3]:
-        text = feature_sentence(name, _observed(name, features, model_row, merchant_category)).strip()
+        observed = _observed(name, features, model_row, merchant_category)
+        key, params = feature_parts(name, observed)
+        text = render_reason(key, params, "en").strip()
         if not text or text in seen:
             continue
         seen.add(text)
         reasons.append(
             {
                 "text": text,
+                "key": key,
+                "params": params,
                 "contribution": contribution,
                 "feature": name,
             }
@@ -251,31 +270,43 @@ def merge_reasons(shap_reasons: list[dict[str, Any]], rules_fired: list[dict[str
         if not text or text in seen:
             continue
         seen.add(text)
-        out.append(
-            {
-                "text": text,
-                "contribution": float(item["contribution"]),
-                "feature": item.get("feature"),
-            }
-        )
+        row = {
+            "text": text,
+            "contribution": float(item["contribution"]),
+            "feature": item.get("feature"),
+        }
+        if item.get("key"):
+            row["key"] = item["key"]
+            row["params"] = dict(item.get("params") or {})
+        out.append(row)
     for rule in rules_fired:
         text = str(rule.get("text") or "").strip()
         if not text or text in seen:
             continue
         seen.add(text)
-        out.append(
-            {
-                "text": text,
-                "contribution": None,
-                "feature": None,
-                "rule": rule.get("name"),
-            }
-        )
+        row = {
+            "text": text,
+            "contribution": None,
+            "feature": None,
+            "rule": rule.get("name"),
+        }
+        if rule.get("key"):
+            row["key"] = rule["key"]
+            row["params"] = dict(rule.get("params") or {})
+        out.append(row)
     return out
 
 
-def reason_text(item: Any) -> str:
+def reason_text(item: Any, language: str | None = None) -> str:
     """Sentence from a stored reason, including older logs that kept a string."""
+    if isinstance(item, dict) and item.get("key"):
+        from app.i18n import ui_language
+
+        chosen = language or ui_language()
+        rendered = render_reason(str(item["key"]), dict(item.get("params") or {}), chosen)
+        if rendered and rendered != str(item["key"]):
+            return rendered
+        return str(item.get("text") or rendered)
     if isinstance(item, dict):
         return str(item.get("text") or "")
     return str(item)

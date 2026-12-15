@@ -18,16 +18,23 @@ def _catalog(language: str) -> dict[str, str]:
     return {str(key): str(value) for key, value in loaded.items()}
 
 
+def catalog(language: str) -> dict[str, str]:
+    """The wording for one language. Unknown codes use English."""
+    if language not in {"en", "fr", "ar"}:
+        language = "en"
+    return _catalog(language)
+
+
 def ui_language() -> str:
-    """English or French for the strings. Arabic stays on the English wording for now."""
+    """English, French, or Arabic for the strings on this laptop."""
     try:
         import streamlit as st
 
         settings = st.session_state.get("app_settings")
         if isinstance(settings, dict):
             language = str(settings.get("language") or "en")
-            if language == "fr":
-                return "fr"
+            if language in {"en", "fr", "ar"}:
+                return language
     except Exception:
         pass
     return "en"

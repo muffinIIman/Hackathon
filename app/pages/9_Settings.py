@@ -15,7 +15,7 @@ from app.common import configure_page
 
 configure_page("nav.settings")
 
-from app.common import guard, shell
+from app.common import arabic_fonts_ready, guard, ltr_run, shell
 from app.i18n import t
 from app.settings_store import current_settings, defaults, save_settings
 from src.db import count_decisions
@@ -123,21 +123,21 @@ def render() -> None:
             horizontal=True,
             key="settings_language",
         )
-        if language == "ar":
-            st.info(t("settings.ar_note"))
+        if language == "ar" and not arabic_fonts_ready():
+            st.warning(t("settings.font_missing"))
         st.text_input(t("settings.analyst"), key="settings_analyst")
         st.toggle(t("settings.demo"), key="show_demo_cases")
         amount_col, date_col = st.columns(2)
         amount_col.radio(
             t("settings.amount"),
             ["comma", "space"],
-            format_func=lambda code: t(f"settings.amount.{code}"),
+            format_func=lambda code: ltr_run(t(f"settings.amount.{code}")),
             key="settings_amount",
         )
         date_col.radio(
             t("settings.date"),
             ["day_mon", "dmy", "iso"],
-            format_func=lambda code: t(f"settings.date.{code}"),
+            format_func=lambda code: ltr_run(t(f"settings.date.{code}")),
             key="settings_date",
         )
         st.number_input(t("settings.qr"), min_value=1, max_value=120, step=1, key="settings_qr")

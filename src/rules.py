@@ -38,6 +38,8 @@ Severity = Literal["review", "block"]
 class RuleOutcome:
     fired: bool
     text: str
+    key: str = ""
+    params: dict | None = None
 
 
 @dataclass
@@ -66,10 +68,13 @@ def _check_burst(payment: dict, features: dict) -> RuleOutcome:
     cnt = _get_feat(features, "payer_cnt_10min")
     is_new_device = _get_feat(features, "is_new_device_for_payer")
     if cnt >= (config.BURST_MIN_TXS - 1) and is_new_device == 1.0:
+        count = int(cnt) + 1
+        window = config.BURST_WINDOW_MIN
         return RuleOutcome(
             True,
-            f"{int(cnt) + 1} payments in the last "
-            f"{config.BURST_WINDOW_MIN} minutes from a new device",
+            f"{count} payments in the last {window} minutes from a new device",
+            "reason.rule.burst",
+            {"count": count, "window": window},
         )
     return RuleOutcome(False, "")
 
@@ -83,10 +88,13 @@ def _check_ato(payment: dict, features: dict) -> RuleOutcome:
         and mismatch == 1.0
         and amt_ratio > config.ATO_AMOUNT_MULT
     ):
+        ratio = f"{amt_ratio:.1f}"
         return RuleOutcome(
             True,
-            f"New device, different wilaya, amount {amt_ratio:.1f}x this "
+            f"New device, different wilaya, amount {ratio}x this "
             f"payer's usual spending",
+            "reason.rule.ato",
+            {"ratio": ratio},
         )
     return RuleOutcome(False, "")
 
@@ -98,10 +106,14 @@ def _check_young_merchant_spike(payment: dict, features: dict) -> RuleOutcome:
         age < config.YOUNG_MERCHANT_MAX_AGE_DAYS
         and new_payers >= config.YOUNG_MERCHANT_MIN_NEW_PAYERS_24H
     ):
+        days = int(age)
+        payers = int(new_payers)
         return RuleOutcome(
             True,
-            f"Merchant registered {int(age)} days ago with {int(new_payers)} "
+            f"Merchant registered {days} days ago with {payers} "
             f"new first-time payers in the last 24 hours",
+            "reason.rule.young",
+            {"days": days, "payers": payers},
         )
     return RuleOutcome(False, "")
 
@@ -115,11 +127,15 @@ def _check_hard_block(payment: dict, features: dict) -> RuleOutcome:
         and is_new_device == 1.0
         and is_night == 1.0
     ):
+        amount_text = f"{amount:,.0f}"
+        start = f"{config.NIGHT_START_HOUR:02d}"
+        end = f"{config.NIGHT_END_HOUR:02d}"
         return RuleOutcome(
             True,
-            f"Large night-time payment ({amount:,.0f} DZD) from a new device "
-            f"between {config.NIGHT_START_HOUR:02d}:00 and "
-            f"{config.NIGHT_END_HOUR:02d}:00",
+            f"Large night-time payment ({amount_text} DZD) from a new device "
+            f"between {start}:00 and {end}:00",
+            "reason.rule.hard_block",
+            {"amount": amount_text, "start": start, "end": end},
         )
     return RuleOutcome(False, "")
 
@@ -173,9 +189,15 @@ def apply_rules(payment: dict, features: dict) -> list[dict[str, Any]]:
     for name, rule in RULES.items():
         outcome = rule.check(payment, features)
         if outcome.fired:
-            out.append(
-                {"name": name, "severity": severities[name], "text": outcome.text}
-            )
+            row: dict[str, Any] = {
+                "name": name,
+                "severity": severities[name],
+                "text": outcome.text,
+            }
+            if outcome.key:
+                row["key"] = outcome.key
+                row["params"] = dict(outcome.params or {})
+            out.append(row)
     return out
 
 

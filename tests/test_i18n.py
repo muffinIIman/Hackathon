@@ -121,6 +121,56 @@ def test_every_english_key_exists_in_french() -> None:
     assert french["nav.queue"] == "File des analystes"
 
 
+def test_every_english_key_exists_in_arabic() -> None:
+    english = json.loads((ROOT / "app/i18n/en.json").read_text(encoding="utf-8"))
+    arabic = json.loads((ROOT / "app/i18n/ar.json").read_text(encoding="utf-8"))
+    missing = sorted(set(english) - set(arabic))
+    assert missing == []
+    assert arabic["decision.approve"] == "موافقة"
+    assert arabic["decision.review"] == "مراجعة"
+    assert arabic["decision.block"] == "حظر"
+    assert arabic["settings.lang.ar"] == "العربية"
+
+
+def test_arabic_mode_sets_rtl() -> None:
+    from app.common import font_face_css, rtl_css
+
+    assert rtl_css("en") == ""
+    assert rtl_css("fr") == ""
+    arabic = rtl_css("ar")
+    assert "direction: rtl" in arabic
+    assert "direction: ltr" in arabic
+    assert "unicode-bidi: isolate" in arabic
+    face = font_face_css()
+    assert "@font-face" in face
+    assert "data:font/ttf;base64," in face
+    assert "http://" not in face
+    assert "https://" not in face
+    page = (ROOT / "app/pages/9_Settings.py").read_text(encoding="utf-8")
+    assert "settings.ar_note" not in page
+    assert "settings.font_missing" in page
+
+
+def test_reasons_render_in_three_languages() -> None:
+    from src.explain import reason_text
+
+    item = {
+        "text": "Amount is 8.0× this payer's usual",
+        "key": "reason.amount_ratio",
+        "params": {"ratio": "8.0"},
+    }
+    english = reason_text(item, "en")
+    french = reason_text(item, "fr")
+    arabic = reason_text(item, "ar")
+    assert english == "Amount is 8.0× this payer's usual"
+    assert "8.0" in french and french != english
+    assert "8.0" in arabic and arabic != english
+    assert "المبلغ" in arabic
+    older = "Amount is 2.0× this payer's usual"
+    assert reason_text(older, "ar") == older
+    assert reason_text({"text": older}, "fr") == older
+
+
 def test_pages_have_no_hard_coded_visible_english() -> None:
     offenders = [item for path in PAGES for item in _visible_english(path)]
     assert offenders == []

@@ -4,6 +4,7 @@ Model, thresholds, rules, and the raw payment history are loaded once.
 """
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from collections import Counter
@@ -17,7 +18,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app.i18n import t
+from app.i18n import t, ui_language
 from app.settings_store import current_settings, ensure_settings
 from src import config
 from src.explain import reason_contribution, reason_text
@@ -75,7 +76,84 @@ def icon_path(name: str) -> Path:
     return path
 
 
+def arabic_font_paths() -> tuple[Path, Path]:
+    folder = ASSETS / "fonts"
+    return (
+        folder / "NotoNaskhArabic-Regular.ttf",
+        folder / "NotoNaskhArabic-Bold.ttf",
+    )
+
+
+def arabic_fonts_ready() -> bool:
+    regular, bold = arabic_font_paths()
+    return regular.is_file() and bold.is_file()
+
+
+def font_face_css() -> str:
+    """Embed the local Arabic faces. An empty string means the files are absent."""
+    regular, bold = arabic_font_paths()
+    if not regular.is_file() or not bold.is_file():
+        return ""
+    regular_uri = base64.b64encode(regular.read_bytes()).decode("ascii")
+    bold_uri = base64.b64encode(bold.read_bytes()).decode("ascii")
+    return (
+        "@font-face{font-family:'Noto Naskh Arabic';font-style:normal;font-weight:400;"
+        f"src:url(data:font/ttf;base64,{regular_uri}) format('truetype');}}"
+        "@font-face{font-family:'Noto Naskh Arabic';font-style:normal;font-weight:700;"
+        f"src:url(data:font/ttf;base64,{bold_uri}) format('truetype');}}"
+    )
+
+
+def rtl_css(language: str) -> str:
+    """Right-to-left rules for Arabic. Numbers, amounts, dates, and ids stay left-to-right."""
+    if language != "ar":
+        return ""
+    family = (
+        '"Noto Naskh Arabic", Tahoma, "Segoe UI", sans-serif'
+        if arabic_fonts_ready()
+        else 'Tahoma, "Noto Naskh Arabic", "Segoe UI", sans-serif'
+    )
+    return f"""
+        [data-testid="stApp"]:has(.rtl-on),
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stSidebar"],
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stMain"],
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stAppViewContainer"] {{
+          direction: rtl;
+          font-family: {family};
+        }}
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stSidebarHeader"] {{
+          right: auto !important; left: 8px !important;
+        }}
+        [data-testid="stApp"]:has(.rtl-on) .side-head {{ padding: 8px 12px 0 44px; }}
+        [data-testid="stApp"]:has(.rtl-on) .app-footer {{ right: auto; left: 16px; }}
+        [data-testid="stApp"]:has(.rtl-on) .page-title,
+        [data-testid="stApp"]:has(.rtl-on) .page-sub,
+        [data-testid="stApp"]:has(.rtl-on) .card-title,
+        [data-testid="stApp"]:has(.rtl-on) .kpi-label,
+        [data-testid="stApp"]:has(.rtl-on) .bar-name,
+        [data-testid="stApp"]:has(.rtl-on) .pct th {{ text-align: start; }}
+        [data-testid="stApp"]:has(.rtl-on) .ltr,
+        [data-testid="stApp"]:has(.rtl-on) .mono,
+        [data-testid="stApp"]:has(.rtl-on) .kpi-value,
+        [data-testid="stApp"]:has(.rtl-on) .q-score,
+        [data-testid="stApp"]:has(.rtl-on) .bar-count,
+        [data-testid="stApp"]:has(.rtl-on) .fraud-score-value,
+        [data-testid="stApp"]:has(.rtl-on) .pill.mono,
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stNumberInput"] input,
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stDateInput"] input,
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stTimeInput"] input,
+        [data-testid="stApp"]:has(.rtl-on) [data-testid="stDataFrame"] {{
+          direction: ltr;
+          unicode-bidi: isolate;
+        }}
+    """
+
+
 def inject_css() -> None:
+    language = ui_language()
+    extra = rtl_css(language)
+    if language == "ar":
+        extra += font_face_css()
     st.markdown(
         """
         <style>
@@ -104,7 +182,7 @@ def inject_css() -> None:
         }
         [data-testid="stMain"] [data-testid="stHorizontalBlock"] { gap: 16px; }
         [data-testid="stMain"] [data-testid="stVerticalBlock"] { gap: 16px; }
-        [data-testid="stSidebar"] { border-right: 1px solid #243049; }
+        [data-testid="stSidebar"] { border-inline-end: 1px solid #243049; }
         [data-testid="stLogoSpacer"] { display: none !important; }
         [data-testid="stSidebarHeader"] {
           position: absolute !important; top: 14px; right: 8px; z-index: 5;
@@ -166,15 +244,15 @@ def inject_css() -> None:
           padding: 0 12px !important; margin: 0 !important;
           border: 1px solid transparent; border-radius: 12px;
           background: transparent; color: #E2E8F0 !important;
-          font-weight: 600; font-size: 0.92rem; line-height: 1.2; text-align: left;
+          font-weight: 600; font-size: 0.92rem; line-height: 1.2; text-align: start;
           text-decoration: none !important;
         }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]::before {
           content: ""; width: 42px; height: 20px; flex: 0 0 42px;
           background-position: center; background-repeat: no-repeat; background-size: 20px 20px;
         }
-        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] > span { flex: 1 1 auto; text-align: left; }
-        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] p { margin: 0; color: inherit !important; text-align: left; }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] > span { flex: 1 1 auto; text-align: start; }
+        [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] p { margin: 0; color: inherit !important; text-align: start; }
         [data-testid="stSidebar"] [data-testid="stPageLink-NavLink"]:hover {
           background: #111A2E; color: #E2E8F0 !important;
         }
@@ -336,7 +414,7 @@ def inject_css() -> None:
         [data-testid="stLayoutWrapper"]:has(.queue-card) button p {
           overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
-        [data-testid="stSidebar"] button { text-align: left; justify-content: flex-start; }
+        [data-testid="stSidebar"] button { text-align: start; justify-content: flex-start; }
         [data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
           background: transparent; border: 1px solid transparent; color: #E2E8F0;
         }
@@ -393,6 +471,9 @@ def inject_css() -> None:
             width: 0 !important; flex: 1 1 0% !important; min-width: 0 !important;
           }
         }
+        """
+        + extra
+        + """
         </style>
         """,
         unsafe_allow_html=True,
@@ -511,15 +592,22 @@ def guard(page) -> None:
         st.error(t("app.page_failed"))
 
 
+def ltr_run(text: str) -> str:
+    """Keep a number, amount, date, or id in order inside Arabic text."""
+    if ui_language() != "ar" or not text:
+        return text
+    return f"\u2066{text}\u2069"
+
+
 def money(value: float) -> str:
     text = f"{float(value):,.2f}"
     if current_settings().get("amount_format") == "space":
         text = text.replace(",", " ").replace(".", ",")
-    return f"{text} DZD"
+    return ltr_run(f"{text} DZD")
 
 
 def score_text(value: float) -> str:
-    return f"{float(value):.4f}"
+    return ltr_run(f"{float(value):.4f}")
 
 
 def _month_name(stamp: pd.Timestamp) -> str:
@@ -532,10 +620,12 @@ def format_day(value) -> str:
         return "—"
     fmt = current_settings().get("date_format", "day_mon")
     if fmt == "iso":
-        return stamp.strftime("%Y-%m-%d")
-    if fmt == "dmy":
-        return stamp.strftime("%d/%m/%Y")
-    return f"{stamp.day} {_month_name(stamp)} {stamp.year}"
+        shown = stamp.strftime("%Y-%m-%d")
+    elif fmt == "dmy":
+        shown = stamp.strftime("%d/%m/%Y")
+    else:
+        shown = f"{stamp.day} {_month_name(stamp)} {stamp.year}"
+    return ltr_run(shown)
 
 
 def format_when(value, seconds: bool = False) -> str:
@@ -545,10 +635,12 @@ def format_when(value, seconds: bool = False) -> str:
     clock = stamp.strftime("%H:%M:%S" if seconds else "%H:%M")
     fmt = current_settings().get("date_format", "day_mon")
     if fmt == "iso":
-        return f"{stamp.strftime('%Y-%m-%d')} {clock}"
-    if fmt == "dmy":
-        return f"{stamp.strftime('%d/%m/%Y')} {clock}"
-    return f"{stamp.day} {_month_name(stamp)} {stamp.year}, {clock}"
+        shown = f"{stamp.strftime('%Y-%m-%d')} {clock}"
+    elif fmt == "dmy":
+        shown = f"{stamp.strftime('%d/%m/%Y')} {clock}"
+    else:
+        shown = f"{stamp.day} {_month_name(stamp)} {stamp.year}, {clock}"
+    return ltr_run(shown)
 
 
 _SVG_NS = "htt" + "p://www.w3.org/2000/svg"
@@ -604,7 +696,7 @@ def _sidebar(page_id: str) -> None:
     if open_reviews:
         rules.append(
             '[data-testid="stSidebar"] a[href="Analyst_queue"]::after {'
-            f'content: "{int(open_reviews)}"; margin-left: auto; display: inline-flex; '
+            f'content: "{int(open_reviews)}"; margin-inline-start: auto; display: inline-flex; '
             "align-items: center; justify-content: center; min-width: 22px; height: 22px; "
             "padding: 0 8px; border-radius: 999px; background: #3F2E12; color: #FBBF24; "
             "font-weight: 700; font-size: 0.75rem; }"
@@ -613,7 +705,8 @@ def _sidebar(page_id: str) -> None:
         logo = _svg_uri("logo.svg")
         st.markdown(
             f"<style>{''.join(rules)}</style>"
-            f'<div class="side-head"><img class="side-logo" alt="" src="{logo}"/>'
+            f'<div class="side-head{" rtl-on" if ui_language() == "ar" else ""}">'
+            f'<img class="side-logo" alt="" src="{logo}"/>'
             f'<div><div class="side-brand">{escape(t("app.name"))}</div>'
             f'<div class="side-sub">{escape(t("app.sub"))}</div></div></div>'
             '<div class="side-gap"></div>',
@@ -674,7 +767,7 @@ def shell(page_id: str, title: str, subtitle: str) -> dict:
         bundle = runtime()
     _sidebar(page_id)
     st.markdown(
-        '<div class="page-head">'
+        f'<div class="page-head{" rtl-on" if ui_language() == "ar" else ""}">'
         '<div class="page-head-text">'
         f'<div class="page-title">{escape(title)}</div>'
         f'<div class="page-sub">{escape(subtitle)}</div>'

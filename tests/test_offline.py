@@ -1,11 +1,12 @@
-"""The app and the library stay on this machine.
+"""The app and the library stay on this laptop or its local network.
 
-A URL is allowed only when its host is localhost or 127.0.0.1.
-Every other host is a failure, including lookalike names.
+A URL is allowed when its host is localhost, loopback, or a private
+network address. Every public host is a failure, including lookalike names.
 """
 from __future__ import annotations
 
 import ast
+import ipaddress
 import re
 from pathlib import Path
 from urllib.parse import urlparse
@@ -42,34 +43,64 @@ def _found_urls(text: str) -> list[str]:
     return [match.rstrip(".,;:") for match in URL_RE.findall(text)]
 
 
+_LAN = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+
+
+def _local_host(host: str) -> bool:
+    """Loopback and RFC1918 addresses. Public names and lookalikes are not."""
+    if host in ALLOWED_HOSTS:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.version != 4:
+        return False
+    return addr.is_loopback or any(addr in net for net in _LAN)
+
+
 def _disallowed_urls(text: str) -> list[str]:
-    """Hosts other than localhost and 127.0.0.1, including lookalikes."""
+    """Public hosts, including lookalike names. Private LAN addresses stay."""
     rejected = []
     for url in _found_urls(text):
         host = (urlparse(url).hostname or "").lower()
-        if host not in ALLOWED_HOSTS:
+        if not _local_host(host):
             rejected.append(url)
     return rejected
 
 
-def test_only_localhost_and_loopback_urls_are_allowed() -> None:
-    local = "see http://127.0.0.1:11434/api and http://localhost:11434/api"
+def test_only_local_network_urls_are_allowed() -> None:
+    local = " ".join(
+        [
+            "http://127.0.0.1:11434/api",
+            "http://localhost:11434/api",
+            "http://10.0.0.8:8501",
+            "http://192.168.1.20:8501",
+            "http://172.16.5.4:8501",
+        ]
+    )
     assert _disallowed_urls(local) == []
     remote = " ".join(
         [
             "http://example.com/path",
-            "https://10.0.0.8/secret",
+            "https://8.8.8.8/secret",
             "http://127.0.0.1.evil/steal",
             "http://localhost.evil.com/steal",
             "http://0.0.0.0:11434",
+            "http://203.0.113.5/path",
         ]
     )
     assert _disallowed_urls(remote) == [
         "http://example.com/path",
-        "https://10.0.0.8/secret",
+        "https://8.8.8.8/secret",
         "http://127.0.0.1.evil/steal",
         "http://localhost.evil.com/steal",
         "http://0.0.0.0:11434",
+        "http://203.0.113.5/path",
     ]
 
 

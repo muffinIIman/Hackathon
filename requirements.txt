@@ -9,6 +9,7 @@ shap>=0.44,<1
 
 # QR codes. segno draws them and OpenCV reads them. Both stay on this machine.
 segno>=1.6,<2
+pillow>=10,<14
 opencv-python-headless>=4.10,<6
 
 # Local embeddings. The client is pointed at 127.0.0.1 only.

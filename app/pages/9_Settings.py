@@ -16,6 +16,7 @@ from app.common import configure_page
 configure_page("nav.settings")
 
 from app.common import arabic_fonts_ready, guard, ltr_run, shell
+from app.phone_link import local_ipv4, phone_qr_png, phone_url
 from app.i18n import t
 from app.settings_store import current_settings, defaults, save_settings
 from src.db import count_decisions
@@ -153,6 +154,22 @@ def render() -> None:
             horizontal=True,
             key="settings_length",
         )
+
+    with st.container(border=True):
+        st.markdown(f'<div class="card-title">{escape(t("settings.phone"))}</div>', unsafe_allow_html=True)
+        st.caption(t("settings.phone.body"))
+        host = local_ipv4()
+        address = phone_url(host)
+        pairs = (
+            (t("settings.phone.ip"), ltr_run(host)),
+            (t("settings.phone.url"), ltr_run(address)),
+        )
+        cells = "".join(
+            f'<div class="fact"><span>{escape(label)}</span><strong class="ltr">{escape(value)}</strong></div>'
+            for label, value in pairs
+        )
+        st.markdown(f'<div class="profile-grid">{cells}</div>', unsafe_allow_html=True)
+        st.image(phone_qr_png(address), width=220)
 
     with st.container(border=True):
         st.markdown(f'<div class="card-title">{escape(t("settings.status"))}</div>', unsafe_allow_html=True)

@@ -29,6 +29,7 @@ from src.wilaya_data import WILAYA_CENTROIDS
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 FAVICON = ASSETS / "logo.png"
+PAGE_ICON = ASSETS / "icon-192.png"
 DECISION_COLOR = {
     "approve": "#34D399",
     "review": "#FBBF24",
@@ -43,6 +44,7 @@ NAV = (
     ("overview", "nav.overview", "nav_overview.svg", "Home.py"),
     ("score", "nav.score", "nav_score.svg", "pages/1_Score_a_payment.py"),
     ("qr", "nav.qr", "nav_qr.svg", "pages/7_QR_payments.py"),
+    ("pay", "nav.pay", "nav_pay.svg", "pages/10_Mobile_pay.py"),
     ("queue", "nav.queue", "nav_queue.svg", "pages/2_Analyst_queue.py"),
     ("log", "nav.log", "nav_log.svg", "pages/3_Decision_log.py"),
     ("performance", "nav.performance", "nav_performance.svg", "pages/4_Model_performance.py"),
@@ -155,7 +157,8 @@ def inject_css() -> None:
     if language == "ar":
         extra += font_face_css()
     st.markdown(
-        """
+        home_screen_icons()
+        + """
         <style>
         [data-testid="stAppViewContainer"],
         [data-testid="stSidebar"],
@@ -435,6 +438,18 @@ def inject_css() -> None:
         .qr-reject-row { display: flex; align-items: center; gap: 14px; }
         .qr-reject strong { display: block; color: #F87171; font-size: 1.35rem; margin-bottom: 4px; }
         .qr-reject-note { color: #FECACA; margin-top: 6px; font-size: 0.88rem; }
+        [data-testid="stMain"] [data-testid="stVerticalBlock"]:has(.pay-wrap) {
+          max-width: 440px; margin-left: auto; margin-right: auto;
+        }
+        .pay-result { min-height: 70vh; display: flex; flex-direction: column; align-items: center;
+                      justify-content: center; text-align: center; border-radius: 16px; padding: 32px 20px; }
+        .pay-result strong { font-size: 2rem; line-height: 1.2; display: block; margin-bottom: 12px; }
+        .pay-result p { font-size: 1.05rem; line-height: 1.45; margin: 0; max-width: 28rem; }
+        .pay-result.approve { background: #064E3B; color: #A7F3D0; }
+        .pay-result.review { background: #3F2E12; color: #FBBF24; }
+        .pay-result.block, .pay-result.rejected { background: #3F1515; color: #FECACA; }
+        [data-testid="stFileUploader"] { width: 100%; }
+        [data-testid="stFileUploader"] button { min-height: 48px; width: 100%; }
         [data-testid="stTextInput"] input,
         [data-testid="stNumberInput"] input,
         [data-testid="stDateInput"] input,
@@ -455,20 +470,49 @@ def inject_css() -> None:
         @media (max-width: 1100px) {
           .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         }
-        @media (max-width: 800px) {
-          .kpi-grid, .profile-grid { grid-template-columns: 1fr; }
-          .bar-row, .activity-row { grid-template-columns: 1fr; }
+        @media (max-width: 767px) {
+          html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+            overflow-x: hidden !important; max-width: 100%;
+          }
+          [data-testid="stMain"], [data-testid="stMain"] p, [data-testid="stMain"] label,
+          [data-testid="stMain"] button, [data-testid="stMain"] input, [data-testid="stMain"] textarea {
+            font-size: 16px;
+          }
+          [data-testid="stMain"] .block-container, [data-testid="stMainBlockContainer"] {
+            padding-left: 0.75rem; padding-right: 0.75rem; max-width: 100%;
+          }
+          .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .profile-grid, .bar-row, .activity-row { grid-template-columns: 1fr; }
           .page-head { flex-wrap: wrap; align-items: flex-start; }
+          .page-title, .page-sub { white-space: normal; }
           .pills { justify-content: flex-start; flex-wrap: wrap; }
-          [data-testid="stMain"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
-          [data-testid="stMain"] [data-testid="column"] {
-            width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
+          [data-testid="stMain"] [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important; flex-direction: column !important;
           }
-          [data-testid="stMain"] [data-testid="stColumn"]:has(.queue-card) {
-            width: 100% !important; flex: 1 1 100% !important; min-width: 100% !important;
+          [data-testid="stMain"] [data-testid="column"],
+          [data-testid="stMain"] [data-testid="stColumn"] {
+            width: 100% !important; flex: 1 1 100% !important; min-width: 0 !important; max-width: 100% !important;
           }
-          [data-testid="stLayoutWrapper"]:has(.queue-card) [data-testid="stHorizontalBlock"]:not(:has(.queue-card)) > [data-testid="stColumn"] {
-            width: 0 !important; flex: 1 1 0% !important; min-width: 0 !important;
+          [data-testid="stMain"] button {
+            width: 100% !important; min-height: 48px !important;
+          }
+          [data-testid="stDataFrame"], .table-scroll, .pct {
+            display: block; overflow-x: auto; max-width: 100%;
+          }
+          [data-testid="stSidebar"] {
+            position: fixed !important; z-index: 999990; height: 100% !important;
+            max-width: min(300px, 88vw);
+          }
+          [data-testid="stExpandSidebarButton"] {
+            width: 48px !important; height: 48px !important; min-height: 48px !important;
+          }
+          [data-testid="stExpandSidebarButton"]::before {
+            width: 18px; height: 2px; border: none; transform: none; background: #E2E8F0;
+            box-shadow: 0 6px 0 #E2E8F0, 0 -6px 0 #E2E8F0;
+          }
+          [data-testid="stExpandSidebarButton"]::after { display: none; }
+          [data-testid="stMain"] [data-testid="stVerticalBlock"]:has(.pay-wrap) {
+            max-width: 440px; margin-left: auto; margin-right: auto;
           }
         }
         """
@@ -569,14 +613,34 @@ def payment_clocks() -> dict[str, str]:
     return {str(tid): "" if stamp is None else str(stamp) for tid, stamp in rows}
 
 
+def _png_uri(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return "data:image/png;base64," + encoded
+
+
+def home_screen_icons() -> str:
+    """Favicon links for Add to Home screen. The pictures stay on this laptop."""
+    small = _png_uri(ASSETS / "icon-192.png")
+    large = _png_uri(ASSETS / "icon-512.png") or small
+    if not small:
+        return ""
+    return (
+        f'<link rel="icon" type="image/png" sizes="192x192" href="{small}"/>'
+        f'<link rel="icon" type="image/png" sizes="512x512" href="{large}"/>'
+        f'<link rel="apple-touch-icon" sizes="192x192" href="{small}"/>'
+    )
+
+
 def configure_page(title_key: str) -> None:
     """First Streamlit call on a page: title, wide layout, local favicon."""
     ensure_settings()
     st.set_page_config(
         page_title=f"{t(title_key)} · {t('app.name')}",
-        page_icon=str(FAVICON),
+        page_icon=str(PAGE_ICON if PAGE_ICON.is_file() else FAVICON),
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",
     )
 
 

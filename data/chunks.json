@@ -1,0 +1,177 @@
+[
+  {
+    "title": "How do I handle a review case?",
+    "source": "knowledge/analyst_faq.md",
+    "text": "How do I handle a review case?\n\nOpen Analyst queue. The subtitle is \"Open reviews, highest score first\". Each card shows the payer, home wilaya, score, amount, merchant category, time, and up to the reason bars from the score. A tag reads \"Sent by model\" or \"Sent by rule: \" plus the rule names. That tag comes from `review_origin` in `app/common.py`: if the model decision was approve and a rule fired, the case was sent by the rule; otherwise it was sent by the model.\n\nChoose Fraud, Legitimate, or Escalate. Enter the analyst name. A note is optional. Confirm writes a disposition through `record_disposition`. Cancel closes the form without writing. The toasts are: \"Marked as fraud. The case left the queue.\", \"Marked as legitimate. The case left the queue.\", and \"Escalated. This case stays open.\"\n\n`src/db.py` allows three dispositions: `confirmed_fraud`, `legitimate`, and `escalated`. `get_review_queue` returns review rows that do not yet have `confirmed_fraud` or `legitimate`. Escalated does not close the case, so the card remains."
+  },
+  {
+    "title": "What is the difference between a simulated disposition and a human one?",
+    "source": "knowledge/analyst_faq.md",
+    "text": "What is the difference between a simulated disposition and a human one?\n\nA simulated disposition has `is_simulated` equal to 1. A human disposition has `is_simulated` equal to 0. The database comment says `is_simulated` is 1 for a label-driven stand-in and 0 for a person. The Confirm button on the queue always writes `is_simulated` 0.\n\n`get_metrics` counts simulated and human dispositions in separate buckets. A simulated confirmation is not counted as a human one. The queue page lists simulated rows under the heading \"Simulated dispositions\" and marks them with the SIMULATED pill. They are not the same number as the known `is_fraud` label on a payment, and they are not the same number as payments the model only flagged.\n\nDemo cases are a third mark. `is_demo_case` is true when the logged payment has `demo` set, which the burst demo does. The toggle \"Show demo cases\" hides those cards from the queue when it is off. Hiding them does not delete the log row.\n\nThe decision log can filter disposition to none, confirmed_fraud, legitimate, or escalated. An empty analyst name is shown as Pending while a review has no disposition, and as a dash otherwise."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/analyst_faq.md",
+    "text": "Version française\n\nUn cas en revue se traite dans Analyst queue. Fraud enregistre confirmed_fraud et ferme le cas. Legitimate enregistre legitimate et ferme le cas. Escalate enregistre escalated et laisse le cas ouvert. Une disposition simulée a is_simulated égal à 1. Une disposition humaine a is_simulated égal à 0. Le bouton Confirm écrit 0. Les deux comptages restent séparés dans `src/db.py`."
+  },
+  {
+    "title": "App guide",
+    "source": "knowledge/app_guide.md",
+    "text": "App guide\n\nThe console is a local Streamlit app. The sidebar order in `app/common.py` is Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, and About the data. The footer says the console runs offline. A pill marks the data as synthetic and shows the model version."
+  },
+  {
+    "title": "Overview",
+    "source": "knowledge/app_guide.md",
+    "text": "Overview\n\nOverview reads the saved v2 test report. It shows six figures for the model alone: approved, sent to review, blocked, fraud caught, false alarms, and PR-AUC, plus a bar for each fraud scenario. Below that, \"Decisions in the log\" counts approve, review, and block already stored locally. \"How it works\" is the path Payment, Features, Model + Rules, Decision, Analyst. \"Recent activity\" lists the latest logged rows. This page has no action button."
+  },
+  {
+    "title": "Score a payment",
+    "source": "knowledge/app_guide.md",
+    "text": "Score a payment\n\nFields: Amount DZD (starts at 500), Payer (a known id, or \"Type a payer id\" plus a home wilaya), Merchant, Date and time, Device (Usual, New, Missing), Location (Home, Other wilaya, Missing). Buttons: \"Score payment\" and \"Reset form\". The right card is the payer profile: home wilaya, usual amount, usual phone, past payments, and up to 10 earlier rows. After a successful score the decision card shows approve, review, or block, the fraud score, the gauge, the reasons, the rules that fired, and the model decision."
+  },
+  {
+    "title": "QR payments",
+    "source": "knowledge/app_guide.md",
+    "text": "QR payments\n\nLeft card \"Merchant code\": Merchant, Amount DZD, Reference (starts at INV.2026.1), button \"Generate QR\". Then the picture, \"Download PNG\", and the decoded fields. Right card \"Customer payment\": QR choice \"Just generated\" or \"Upload an image\", Payer, Device, Location. Buttons: \"Verify and score\" and \"Simulate a tampered QR\"."
+  },
+  {
+    "title": "What buttons are on the analyst queue?",
+    "source": "knowledge/app_guide.md",
+    "text": "What buttons are on the analyst queue?\n\nOn the analyst queue the buttons are Fraud, Legitimate, and Escalate. A toggle \"Show demo cases\" is on by default. After one of those three, the card asks for \"Analyst name\" and \"Note (optional)\", then \"Confirm\" or \"Cancel\". Fraud records disposition `confirmed_fraud` and the case leaves the queue. Legitimate records `legitimate` and the case leaves the queue. Escalate records `escalated` and the case stays open. The queue is ordered by score, highest first. A tag says whether the case was sent by the model or by a rule. Burst-demo rows can show a DEMO tag."
+  },
+  {
+    "title": "Decision log",
+    "source": "knowledge/app_guide.md",
+    "text": "Decision log\n\nFilters: Decision (All, approve, review, block), Date, Payer, Rule fired (All, BURST, ATO, YOUNG_MERCHANT_SPIKE, HARD_BLOCK), Disposition (All, none, confirmed_fraud, legitimate, escalated). Buttons: \"Clear filters\", \"Download CSV\", and \"Show 50 more\" when the table is longer than the rows on screen. The table columns are Time, Payer, Amount, Score, Decision, Reason, and Analyst."
+  },
+  {
+    "title": "Model performance",
+    "source": "knowledge/app_guide.md",
+    "text": "Model performance\n\nNo buttons. Sections: precision-recall curve and a zoom from 0.80 to 1.00, Decisions (model alone), Missed fraud and false alarms, Flagged vs confirmed (counts from the local log), Fraud caught by scenario, v1 and v2, and Rules contribution. The page says the test period is days 76–90."
+  },
+  {
+    "title": "Burst attack demo",
+    "source": "knowledge/app_guide.md",
+    "text": "Burst attack demo\n\nFields: Payer, Payments (2 to 12, default 6), Gap in seconds (default 90), Amount from and amount to in DZD, Merchant. Buttons: \"Launch burst attack\", \"Same burst from the usual device\", and \"Clear results\". Both runs use the same amounts and times. The attack uses a device the payer has never used. The control uses the usual device. Each row is scored and saved in the local log."
+  },
+  {
+    "title": "About the data",
+    "source": "knowledge/app_guide.md",
+    "text": "About the data\n\nNo buttons. The page renders tables from `models/comparison_v1_v2.md` and states that the history is synthetic."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/app_guide.md",
+    "text": "Version française\n\nLes pages sont : Overview, Score a payment, QR payments, Analyst queue, Decision log, Model performance, Burst attack demo, About the data. Sur la file analyste, les boutons sont Fraud, Legitimate et Escalate, puis Confirm ou Cancel. Sur le journal : Clear filters, Download CSV, Show 50 more. Sur le QR : Generate QR, Download PNG, Verify and score, Simulate a tampered QR."
+  },
+  {
+    "title": "Is the payment history real customer data?",
+    "source": "knowledge/data.md",
+    "text": "Is the payment history real customer data?\n\nThe payment history is not real customer data. `data/DATASHEET.md` says the file is synthetic, generated by `src/generate_data.py` with seed 42. It is not statistically representative of Algeria. Dates are markers for day 1 through day 90, anchored at 2026-09-15 so the CSV is readable. They are not a claim about real QR traffic.\n\nThe v2 file has 490,813 transactions, 11,980 synthetic payers, and 3,599 synthetic merchants. The window runs from 2026-09-15 to 2026-12-13. The fraud rate is 0.9134% (the generator target was about 0.8%). The legitimate same-wilaya rate is 83.58%, inside the 80–85% realism target. v1 of the dataset was 208,035 rows.\n\nEvery wilaya that has a payer is guaranteed at least 2 merchants. There are 58 wilaya names. Merchant categories are grocery, pharmacy, cafe_restaurant, fuel_station, mobile_top_up, clothing, electronics, and e_commerce.\n\nCalibration inputs, cited in the datasheet, are local files: `data/reference/calibration.md` and `data/reference/wilaya_weights.csv` (ONS business-register shares, situation 31/12/2023, used as sampling weights). The datasheet says the synthetic volume is deliberately larger than the DZ Mob Pay QR scale mentioned in the calibration note, about 5,000 transactions per month in Oct 2026, so the model has enough rows to learn from.\n\nObserved amounts: median 652.2 DZD, mean 1,204.6 DZD, 90th percentile 2,190.6 DZD, 99th percentile 10,298.9 DZD. The design target was a median around 600–900 DZD and a mean around 900 DZD, with a long tail for electronics and clothing toward about 8,000–13,000 DZD.\n\nSeasonality in the generator: +25% volume on days 30–50, Friday volume multiplied by 0.8, the first 3 calendar days of each month multiplied by 1.2, and a linear trend up to 1.15 by day 90.\n\nLimits that the datasheet states on purpose: 2% of fraud labels are flipped to `is_fraud` 0 and the scenario name keeps a `__label_noise` suffix. Device id is missing on 3.01% of rows. Latitude and longitude are missing on 8.03%. Coordinates, when present, are a wilaya centroid plus jitter. About 5% of payers travel for 3–7 days. About 3% change phone. Payer and merchant ids are opaque synthetic strings. No real personal data, API keys, or credentials are in the file.\n\nThe time split used for training is days 1–60 train, 61–75 validation, 76–90 test. Imputers and encoders are fit on train only. `is_fraud` and `fraud_scenario` are never model inputs."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/data.md",
+    "text": "Version française\n\nL'historique des paiements n'est pas de vraies données clients. Il est synthétique, produit avec la graine 42, et il n'est pas représentatif de l'Algérie. Le fichier v2 compte 490 813 transactions, 11 980 payeurs et 3 599 marchands, du 2026-09-15 au 2026-12-13. Le taux de fraude est 0,9134%. La médiane des montants est 652,2 DZD. Source : `data/DATASHEET.md`."
+  },
+  {
+    "title": "What does review mean?",
+    "source": "knowledge/decisions.md",
+    "text": "What does review mean?\n\nReview means the payment is sent to an analyst before it goes through. That wording is the console label in `app/common.py`.\n\nThe model maps a score to three decisions, saved in `models/thresholds.json` for model `xgb-v2-2026-12-14`. The cutoffs were chosen on validation days 61–75.\n\n- Approve: the score is below the review threshold `0.9555308222770691`. The console label is \"Payment goes through\".\n- Review: the score is at least that review threshold and below the block threshold. The payment waits for an analyst.\n- Block: the score is at least the block threshold `0.9756154417991638`. The console label is \"Payment stopped\"."
+  },
+  {
+    "title": "What is the block threshold?",
+    "source": "knowledge/decisions.md",
+    "text": "What is the block threshold?\n\nThe block threshold is `0.9756154417991638`. It is the lowest score cutoff whose precision on validation, among payments with a score at least that high, is at least 97%. The file records achieved block precision `0.9705882352941176` and block recall `0.9219653179190751`.\n\nThe review threshold is the highest cutoff at which review-plus-block recall is at least 95%, while keeping the review band within 2% of validation payments. Achieved review-plus-block recall is `0.953757225433526`. On that validation slice the review band was 45 payments, a review rate of `0.0005685335624313022`. Combined precision was `0.9602327837051406`. Legitimate payments flagged there: 41, a rate of `0.0005248806216634875`.\n\n`src/scoring.py` then takes the more severe of the model decision and any fired rule. Severity order is approve, then review, then block. A rule whose saved action is review cannot turn an approve into a block by itself. `HARD_BLOCK` is the rule whose saved action is block.\n\nA QR that fails its signature, merchant, or lifetime check is logged as a block with score `0.0` and the reason \"Tampered or invalid QR\". That row is written without calling the model. The live thresholds are copied into the log row and are not changed."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/decisions.md",
+    "text": "Version française\n\nRevue : le paiement est envoyé à un analyste avant de passer. Le seuil de revue est `0.9555308222770691`. Le seuil de blocage est `0.9756154417991638`. Approuver signifie que le paiement passe. Bloquer signifie que le paiement est arrêté. La décision finale est la plus sévère entre le modèle et les règles. Ces chiffres viennent de `models/thresholds.json` et de `app/common.py`."
+  },
+  {
+    "title": "Fraud scenarios",
+    "source": "knowledge/fraud_scenarios.md",
+    "text": "Fraud scenarios\n\nThe generator in `src/generate_data.py` plants six fraud scenarios. `data/DATASHEET.md` counts them before the 2% label flip: burst 861, account_takeover 576, mule_merchant 1457, tampered_qr 576, night_high_amount 576, social_engineering 528. Rows whose scenario name ends in `__label_noise` keep the scenario but have `is_fraud` 0 on purpose.\n\nBurst is card-testing: several payments close together. The datasheet also plants legitimate look-alikes, about 1% of payers making 3–6 top-ups of 100–800 DZD within 10 minutes from their usual device, so velocity alone is not proof.\n\nAccount takeover is a new device, a different wilaya, and a large amount. About 30% of those rows (`ATO_FRAC_KNOWN_MERCHANT` 0.30) pay a favourite merchant.\n\nMule merchant is a recently registered merchant that suddenly receives many first-time payers.\n\nThe synthetic scenario named tampered_qr is a payment to an unknown merchant registered within the 60 days before the payment, with the coordinates placed in a wilaya that is neither the payer's home nor the merchant's wilaya. Amounts in the generator are drawn between 1,500 and 15,000 DZD. That labelled pattern is not the same check as the live HMAC on a QR picture. The live check is described in `knowledge/qr_payments.md`.\n\nNight high amount is a large payment between 01:00 and 05:00. About 30% pay a merchant the payer has already used, and about 40% pay a merchant in the home wilaya."
+  },
+  {
+    "title": "Why is social engineering hard to catch?",
+    "source": "knowledge/fraud_scenarios.md",
+    "text": "Why is social engineering hard to catch?\n\nSocial engineering is hard to catch because the generator builds it as a usual device and a home location with a large amount. About 40% of those payments use a favourite merchant (`SOCIAL_FRAC_KNOWN_MERCHANT` 0.40) and about 70% stay in the payer's home wilaya (`SOCIAL_FRAC_LOCAL` 0.70). The datasheet says these scams often target businesses the victim already uses locally, so `is_new_merchant_for_payer` and `wilaya_mismatch` are not reliable on their own.\n\nOn the held-out test (days 76–90) this scenario has the lowest recall of the six. Model alone in `models/test_metrics_v2.json` caught 99 of 117 social-engineering frauds, recall `0.8461538461538461`. The same 99/117 figure is reported for model plus rules. v1 caught 44 of 50, recall 0.88."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/fraud_scenarios.md",
+    "text": "Version française\n\nL'ingénierie sociale est difficile à attraper parce que l'appareil est souvent habituel et le lieu est souvent le wilaya du domicile. Environ 40% des paiements vont chez un marchand favori et environ 70% restent dans le wilaya du domicile. Au test v2, 99 fraudes sur 117 ont été prises, le rappel le plus bas des six scénarios. Source : `data/DATASHEET.md` et `models/test_metrics_v2.json`."
+  },
+  {
+    "title": "Metrics",
+    "source": "knowledge/metrics.md",
+    "text": "Metrics\n\nPrecision, recall, and PR-AUC are read from the saved test reports. They are not recomputed when the console opens. The held-out period is days 76–90.\n\nPrecision here is the share of flagged payments that are fraud. Block precision uses only the block decision. Review-plus-block precision uses review and block together. Recall is the share of fraud payments that were flagged. PR-AUC is the area under the precision-recall curve saved for that model. A higher PR-AUC means the ranking separates the rare fraud rows from the legitimate ones across cutoffs, which is why the project reports it instead of accuracy."
+  },
+  {
+    "title": "What is the test PR-AUC for v2?",
+    "source": "knowledge/metrics.md",
+    "text": "What is the test PR-AUC for v2?\n\nThe v2 test PR-AUC is `0.9769217355720581`. It is the `model_alone.pr_auc` in `models/test_metrics_v2.json` for model `xgb-v2-2026-12-14`. The same value is stored on `model_plus_rules`, because rules change the decision after the score and do not change the ranking.\n\nv1 test PR-AUC, model `xgb-v1-2026-12-14`, is `0.9612244244661343` in `models/test_metrics_v1.json`. `models/comparison_v1_v2.md` rounds those to 0.9612 and 0.9769. That file also records validation PR-AUC 0.9848 for v1 and 0.9826 for v2, training frauds 959 and 2,352, and test frauds 435 and 1,093. Dataset rows are 208,035 (v1) and 490,813 (v2).\n\nv2 model alone on the test period: 84,306 payments, 1,093 fraud, 83,213 legitimate. Approve 83,222 payments (45 fraud, 83,177 legitimate). Review 31 (26 fraud, 5 legitimate). Block 1,053 (1,022 fraud, 31 legitimate). Block precision `0.9705603038936372`. Block recall `0.9350411710887465`. Review-plus-block precision `0.966789667896679`. Review-plus-block recall `0.958828911253431`. Legitimate payments flagged: 36, rate `0.0004326247100813575`.\n\nv2 model plus rules: approve 83,171 (45 fraud), review 82 (26 fraud, 56 legitimate), block 1,053 (1,022 fraud, 31 legitimate). Block precision and block recall stay the same. Review-plus-block precision falls to `0.9233480176211454`. Review-plus-block recall stays `0.958828911253431`. Legitimate payments flagged: 87, rate `0.0010455097160299472`.\n\nCaught over fraud, model alone and model plus rules, from the same v2 file: burst 170/187, account takeover 115/117, mule merchant 436/440, tampered_qr 114/116, night high amount 114/116, social engineering 99/117.\n\nv1 model alone: block precision `0.9629629629629629`, block recall `0.9563218390804598`, review-plus-block precision `0.9480812641083521`, review-plus-block recall `0.9655172413793104`, legitimate flagged 23, rate `0.0006574434026983764`."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/metrics.md",
+    "text": "Version française\n\nL'aire sous la courbe précision-rappel au test v2 est `0.9769217355720581`. Au test v1 elle est `0.9612244244661343`. La précision de blocage v2, modèle seul, est `0.9705603038936372` (1 022 fraudes sur 1 053 blocages). Le rappel de blocage v2 est `0.9350411710887465`. Source : `models/test_metrics_v2.json` et `models/test_metrics_v1.json`."
+  },
+  {
+    "title": "Does payment data leave this laptop?",
+    "source": "knowledge/privacy_offline.md",
+    "text": "Does payment data leave this laptop?\n\nPayment data does not leave this laptop. The sidebar card says \"Running offline\", \"All scoring local\", and \"0 network calls\". The footer says the console runs offline. Scoring reads the saved model, the saved thresholds, the saved rules, and the local CSV. The decision log is the SQLite file `data/app.db` on this machine. Dispositions typed by an analyst are written to that same file.\n\nThe dataset datasheet states that no real personal data is used. Payer and merchant ids are opaque synthetic strings. No API keys or credentials are stored in the generator. Metrics are illustrative and any public mention is supposed to carry a simulated label.\n\nThe QR HMAC key is created locally in `data/qr_secret.key` and is listed in `.gitignore`. It is not part of the payment history.\n\nRetrieval for the knowledge notes, when the local embedder is used, talks only to Ollama at `http://127.0.0.1:11434` with the model `nomic-embed-text`. If that process is not reachable, retrieval uses a keyword score computed in this process over `data/chunks.json`. No other host is used. The knowledge notes themselves are the Markdown files under `knowledge/`, copied from the project files, not from a remote store.\n\n`tests/test_offline.py` checks `app/`, `src/`, and `knowledge/` for URLs. A URL is allowed only when the host is localhost or 127.0.0.1. Any other host fails that test. Imports of requests, urllib, httpx, openai, and anthropic in `app/` and `src/` also fail it."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/privacy_offline.md",
+    "text": "Version française\n\nLes données de paiement ne quittent pas cet ordinateur. Le score, le journal et la clé QR restent dans des fichiers locaux. Le seul service d'embeddings autorisé est Ollama sur `http://127.0.0.1:11434`. S'il ne répond pas, la recherche se fait par mots-clés dans ce processus. Aucune autre adresse réseau n'est utilisée."
+  },
+  {
+    "title": "QR payments",
+    "source": "knowledge/qr_payments.md",
+    "text": "QR payments\n\nPayment QR codes are built in `src/qr.py` and shown on the QR payments page. Nothing in that path calls a remote host. The HMAC key is created on first use in `data/qr_secret.key`, which is gitignored.\n\n`build_payload` looks the merchant up in the synthetic history and writes compact JSON: version 1, merchant_id, merchant_wilaya, amount_dzd, currency DZD, reference, created_at, and a random nonce. `sign_payload` computes HMAC-SHA256 of that canonical JSON with the local key. The text in the picture is the JSON, a dot, and 64 hex characters. Segno draws the PNG. OpenCV reads it back."
+  },
+  {
+    "title": "How is a tampered QR detected?",
+    "source": "knowledge/qr_payments.md",
+    "text": "How is a tampered QR detected?\n\nA tampered QR is detected by checking that signature before any model score. `verify` returns one of four reasons: malformed, signature mismatch (QR altered), unknown merchant, or expired.\n\n- malformed: the text is not JSON plus a 64-character hex signature, a required field has the wrong type, or version, currency, or amount is not a positive DZD payment of version 1.\n- signature mismatch (QR altered): the HMAC does not match the payload. Changing the amount or the merchant and keeping the old signature produces this reason. The button \"Simulate a tampered QR\" adds 1,000 DZD and does not re-sign.\n- unknown merchant: the signature is valid and the merchant_id is not in the local history.\n- expired: the signature is valid, the merchant is known, and `created_at` is older than 15 minutes. A code that is exactly 15 minutes old still passes, because the check is `age > 15 minutes`.\n\nThe signature is compared before the merchant lookup and before the lifetime check.\n\nA code that passes is turned into a payment. Amount and reference come from the payload. Category, wilaya, and registration date come from the merchant directory. The payer, device, and location come from the form. That payment is the one passed to `score_payment`.\n\nA code that fails is not scored. The log stores a block, score 0.0, model decision approve, no rules, and the reason text \"Tampered or invalid QR\". The specific verify reason is stored on the payment as `qr_reject_reason`.\n\nThe labelled fraud scenario `tampered_qr` in the synthetic file is a different thing: a generated payment pattern. It is described in `knowledge/fraud_scenarios.md`."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/qr_payments.md",
+    "text": "Version française\n\nUn QR altéré est détecté parce que la signature HMAC-SHA256 ne correspond plus au contenu. Les quatre motifs sont : malformed, signature mismatch (QR altered), unknown merchant, et expired (plus de 15 minutes). Un code valide est ensuite scoré. Un code refusé est journalisé comme blocage avec la raison \"Tampered or invalid QR\", sans appeler le modèle. Source : `src/qr.py`."
+  },
+  {
+    "title": "Reasons",
+    "source": "knowledge/reasons.md",
+    "text": "Reasons\n\n`src/explain.py` turns a feature value into one sentence. The score keeps at most three sentences, from the features whose SHAP value pushes the fraud score up by more than 0.001. Fired rule sentences are added after those, and a sentence already used is not repeated. A stored reason can be that sentence alone, or an object with `text`, `contribution`, and `feature`. Rule sentences have no contribution.\n\nAmount over the payer median: \"No usual amount yet for this payer\" when the value is missing, otherwise \"Amount is {value}× this payer's usual\" with one decimal.\n\nNew device: \"Device information missing\", \"First payment from this device\", or \"Payment from a device this payer has used\".\n\nCounts: \"1 payment in the last 10 minutes\" or \"{n} payments in the last 10 minutes\", and the same shapes for \"hour\" and \"24 hours\". The amount in the last hour is \"{n} DZD paid in the last hour\".\n\nTime since the previous payment: \"No earlier payment from this payer\" when missing. Under 90 seconds the sentence uses seconds. Under 90 minutes it uses minutes. Otherwise it uses hours with one decimal, always ending in \"since the previous payment\".\n\nDistinct devices in 24 hours: \"1 different device in the last 24 hours\" or \"{n} different devices in the last 24 hours\".\n\nDevice id missing: \"Device information missing\" or \"Device information is on the payment\".\n\nCategory z-score: \"Amount cannot be compared with this category yet\", or \"Amount is {z} standard deviations above the usual for this category\", or the same sentence with \"below\".\n\nDistance: \"Distance from home is unavailable\" or \"Payment {km} km from home\".\n\nWilaya: \"Merchant is outside this payer's home wilaya\" or \"Merchant is in this payer's home wilaya\".\n\nLocation missing: \"Location unavailable\" or \"Location is on the payment\".\n\nMerchant age: \"Merchant registration date is missing\" or \"Merchant registered {n} day ago\" or \"days\".\n\nNew payers at the merchant: \"1 new payer at this merchant in the last 24 hours\" or \"{n} new payers at this merchant in the last 24 hours\".\n\nNew merchant for the payer: \"First payment at this merchant\" or \"A merchant this payer has paid before\".\n\nHour: \"Payment at {HH}:00\". Night: \"Payment during the night (01:00–05:00)\" or \"Payment is outside the night window (01:00–05:00)\". Weekday: \"Payment on Monday\" through Sunday, with Monday as index 0. Usual time: \"No usual time of day yet for this payer\" or \"{hours} hours from this payer's usual time\"."
+  },
+  {
+    "title": "Reasons",
+    "source": "knowledge/reasons.md",
+    "text": "Missingness flags that have their own sentences: `secs_since_prev_payer_tx_is_missing` is \"No earlier payment from this payer\" or \"An earlier payment from this payer is on record\". `is_new_device_for_payer_is_missing` repeats the device-information sentences. `amount_over_payer_median_is_missing` is \"No usual amount yet for this payer\" or \"A usual amount is on record for this payer\". `distance_from_home_km_is_missing` is \"Distance from home is unavailable\" or \"Distance from home is on record\". `hour_deviation_from_payer_usual_is_missing` is \"No usual time of day yet for this payer\" when the flag is on, and \"A usual time of day is on record for this payer\" when it is off. Merchant category: \"Merchant category is {label}\" with underscores shown as spaces.\n\nAny other feature name falls back to \"{name} is {value}\" or \"{name} is missing\".\n\nRule sentences are separate and include the live numbers. BURST: \"{count} payments in the last {minutes} minutes from a new device\". ATO: \"New device, different wilaya, amount {ratio}x this payer's usual spending\". Young merchant: \"Merchant registered {days} days ago with {payers} new first-time payers in the last 24 hours\". Hard block: \"Large night-time payment ({amount} DZD) from a new device between 01:00 and 05:00\"."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/reasons.md",
+    "text": "Version française\n\nLes phrases viennent de `src/explain.py`. Au plus trois phrases SHAP, celles qui poussent le score vers la fraude, puis le texte de chaque règle déclenchée. \"First payment from this device\" signifie un premier paiement depuis cet appareil. \"Merchant is outside this payer's home wilaya\" signifie que le marchand est hors du wilaya du domicile. \"Payment during the night (01:00–05:00)\" signifie un paiement de nuit."
+  },
+  {
+    "title": "Rules",
+    "source": "knowledge/rules.md",
+    "text": "Rules\n\nFour business rules live in `src/rules.py`. Parameters live in `src/config.py`. The action each rule is allowed to take is stored in `models/rule_severities.json`: BURST review, ATO review, YOUNG_MERCHANT_SPIKE review, HARD_BLOCK block. A fired rule is recorded as name, severity, and text. The final decision is the more severe of the model and those actions."
+  },
+  {
+    "title": "What does the BURST rule require?",
+    "source": "knowledge/rules.md",
+    "text": "What does the BURST rule require?\n\nThe BURST rule requires at least 5 payments in 10 minutes from a new device. `BURST_MIN_TXS` is 5 and counts the current payment. `payer_cnt_10min` counts only earlier payments, so the check fires when that count is at least 4 and `is_new_device_for_payer` is 1. The window is `BURST_WINDOW_MIN` = 10. The sentence includes the count and the window, for example \"5 payments in the last 10 minutes from a new device\". Allowed action: review.\n\nATO fires when three things are true together: a new device, the merchant wilaya differs from the payer's home wilaya, and the amount is more than 5 times the payer's median (`ATO_AMOUNT_MULT` = 5.0). The sentence quotes that multiple. Allowed action: review.\n\nYOUNG_MERCHANT_SPIKE fires when the merchant is under 14 days old (`YOUNG_MERCHANT_MAX_AGE_DAYS`) and at least 20 new first-time payers appeared in 24 hours (`YOUNG_MERCHANT_MIN_NEW_PAYERS_24H`). Allowed action: review. The validation note in config says every tighter cell on days 61–75 dropped fraud this rule catches on payments the model had approved.\n\nHARD_BLOCK fires when the amount is over 20,000 DZD (`HARD_BLOCK_AMOUNT_DZD`), the device is new, and the hour is in the night window 01:00–05:00 (`NIGHT_START_HOUR` 1, `NIGHT_END_HOUR` 5). Allowed action: block. The sentence quotes the amount and that night window.\n\nOn the v2 test report, rules that sent a payment to review when the model had approved it were BURST (40 payments, 0 fraud) and YOUNG_MERCHANT_SPIKE (11 payments, 0 fraud). ATO contributed 0 such payments. Together that is 51 payments, all labelled legitimate in `models/test_metrics_v2.json`."
+  },
+  {
+    "title": "Version française",
+    "source": "knowledge/rules.md",
+    "text": "Version française\n\nLa règle BURST exige au moins 5 paiements en 10 minutes depuis un nouvel appareil. Son action autorisée est la revue. ATO : nouvel appareil, wilaya différente, montant supérieur à 5 fois la médiane du payeur, action revue. YOUNG_MERCHANT_SPIKE : marchand de moins de 14 jours et au moins 20 nouveaux payeurs en 24 heures, action revue. HARD_BLOCK : plus de 20 000 DZD, nouvel appareil, entre 01:00 et 05:00, action blocage. Source : `src/rules.py`, `src/config.py`, `models/rule_severities.json`."
+  }
+]

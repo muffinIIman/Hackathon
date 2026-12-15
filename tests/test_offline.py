@@ -1,16 +1,21 @@
-"""The app and the library stay free of network calls and remote assets."""
+"""The app and the library stay on this machine.
+
+A URL is allowed only when its host is localhost or 127.0.0.1.
+Every other host is a failure, including lookalike names.
+"""
 from __future__ import annotations
 
 import ast
-import io
 import re
-import tokenize
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 SCAN_ROOTS = (ROOT / "app", ROOT / "src")
+URL_ROOTS = (*SCAN_ROOTS, ROOT / "knowledge")
 FORBIDDEN_IMPORTS = {"requests", "urllib", "httpx", "openai", "anthropic"}
-URL_RE = re.compile(r"https?://")
+ALLOWED_HOSTS = {"localhost", "127.0.0.1"}
+URL_RE = re.compile(r"https?://[^\s\"'`<>\\)\]]+")
 ICON_CALL_RE = re.compile(r'icon_path\(\s*["\']([A-Za-z0-9_]+)["\']\s*\)')
 SVG_RE = re.compile(r'["\']([A-Za-z0-9_]+\.svg)["\']')
 
@@ -20,53 +25,6 @@ def _python_files() -> list[Path]:
     for root in SCAN_ROOTS:
         found.extend(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
     return found
-
-
-def _docstring_lines(source: str) -> set[int]:
-    lines: set[int] = set()
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return lines
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        if not node.body:
-            continue
-        first = node.body[0]
-        if (
-            isinstance(first, ast.Expr)
-            and isinstance(first.value, ast.Constant)
-            and isinstance(first.value.value, str)
-        ):
-            end = first.end_lineno or first.lineno
-            lines.update(range(first.lineno, end + 1))
-    return lines
-
-
-def _code_without_comments_or_docstrings(source: str) -> str:
-    doc_lines = _docstring_lines(source)
-    pieces = []
-    try:
-        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
-        for tok in tokens:
-            if tok.type == tokenize.COMMENT:
-                continue
-            if tok.type == tokenize.STRING and tok.start[0] in doc_lines:
-                continue
-            if tok.type in {
-                tokenize.NL,
-                tokenize.NEWLINE,
-                tokenize.INDENT,
-                tokenize.DEDENT,
-                tokenize.ENCODING,
-                tokenize.ENDMARKER,
-            }:
-                continue
-            pieces.append(tok.string)
-    except tokenize.TokenizeError:
-        return source
-    return "\n".join(pieces)
 
 
 def _imported_roots(source: str) -> set[str]:
@@ -80,33 +38,60 @@ def _imported_roots(source: str) -> set[str]:
     return names
 
 
-def _strip_non_python_comments(text: str) -> str:
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    kept = []
-    for line in text.splitlines():
-        if line.strip().startswith("#"):
-            continue
-        kept.append(line.split("#", 1)[0])
-    return "\n".join(kept)
+def _found_urls(text: str) -> list[str]:
+    return [match.rstrip(".,;:") for match in URL_RE.findall(text)]
+
+
+def _disallowed_urls(text: str) -> list[str]:
+    """Hosts other than localhost and 127.0.0.1, including lookalikes."""
+    rejected = []
+    for url in _found_urls(text):
+        host = (urlparse(url).hostname or "").lower()
+        if host not in ALLOWED_HOSTS:
+            rejected.append(url)
+    return rejected
+
+
+def test_only_localhost_and_loopback_urls_are_allowed() -> None:
+    local = "see http://127.0.0.1:11434/api and http://localhost:11434/api"
+    assert _disallowed_urls(local) == []
+    remote = " ".join(
+        [
+            "http://example.com/path",
+            "https://10.0.0.8/secret",
+            "http://127.0.0.1.evil/steal",
+            "http://localhost.evil.com/steal",
+            "http://0.0.0.0:11434",
+        ]
+    )
+    assert _disallowed_urls(remote) == [
+        "http://example.com/path",
+        "https://10.0.0.8/secret",
+        "http://127.0.0.1.evil/steal",
+        "http://localhost.evil.com/steal",
+        "http://0.0.0.0:11434",
+    ]
 
 
 def test_no_remote_urls_or_network_clients() -> None:
     offenders = []
+    python_paths = {path.resolve() for path in _python_files()}
     for path in _python_files():
         source = path.read_text(encoding="utf-8")
-        code = _code_without_comments_or_docstrings(source)
-        if URL_RE.search(code):
-            offenders.append(f"{path.relative_to(ROOT)} contains a URL")
+        for url in _disallowed_urls(source):
+            offenders.append(f"{path.relative_to(ROOT)} contains a non-local URL {url}")
         used = _imported_roots(source) & FORBIDDEN_IMPORTS
         if used:
             offenders.append(f"{path.relative_to(ROOT)} imports {sorted(used)}")
-    for root in SCAN_ROOTS:
+    for root in URL_ROOTS:
+        if not root.is_dir():
+            continue
         for path in root.rglob("*"):
-            if not path.is_file() or path.suffix == ".py" or "__pycache__" in path.parts:
+            if not path.is_file() or path.resolve() in python_paths or "__pycache__" in path.parts:
                 continue
-            text = _strip_non_python_comments(path.read_text(encoding="utf-8", errors="ignore"))
-            if URL_RE.search(text):
-                offenders.append(f"{path.relative_to(ROOT)} contains a URL")
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for url in _disallowed_urls(text):
+                offenders.append(f"{path.relative_to(ROOT)} contains a non-local URL {url}")
     assert offenders == []
 
 
